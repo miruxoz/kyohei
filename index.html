@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fbd9e8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="쿄헤이">
+<meta name="format-detection" content="telephone=no">
+<meta name="robots" content="noindex, nofollow">
+<title>쿄헤이</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" class="hidden">
+
+  <!-- ============================== 채팅 -->
+  <section id="tab-chat" class="tab">
+    <header class="bar">
+      <button class="who" id="who" type="button" aria-label="프로필">
+        <span class="av" id="top-av"></span>
+        <span class="who-txt"><b id="top-name">쿄헤이</b><small id="top-status"></small></span>
+      </button>
+      <div class="bar-btns">
+        <button type="button" class="ibtn" id="btn-search" aria-label="검색">🔍</button>
+        <button type="button" class="ibtn" id="btn-favs" aria-label="하트 모아 보기">♡</button>
+        <button type="button" class="ibtn" id="btn-reload" aria-label="새로 고침">↻</button>
+      </div>
+    </header>
+    <div id="log" class="log" aria-live="polite"></div>
+    <form id="composer" autocomplete="off">
+      <button type="button" class="plus" id="btn-photo" aria-label="사진 보내기">＋</button>
+      <input type="file" id="file-photo" accept="image/*" hidden>
+      <textarea id="input" rows="1" placeholder="메시지 입력" enterkeyhint="enter"></textarea>
+      <button type="submit" class="send" id="btn-send" aria-label="보내기">보내기</button>
+    </form>
+  </section>
+
+  <!-- ============================== 편지 -->
+  <section id="tab-letter" class="tab hidden">
+    <header class="bar">
+      <button type="button" class="ibtn back hidden" id="letter-back" aria-label="뒤로">‹</button>
+      <h1 class="title"><span data-deco>♡</span> <span id="letter-title">편지함</span> <span data-deco>♡</span></h1>
+      <span class="ibtn ghost"></span>
+    </header>
+    <div class="ticker" aria-hidden="true"><span id="ticker-text">♡ welcome to kyohei &amp; sei's letter room ♡ ようこそ ♡ 오늘도 편지 기다리는 중 ♡</span></div>
+    <div id="letters" class="page scroll"></div>
+    <div id="letter-view" class="page scroll hidden"></div>
+  </section>
+
+  <!-- ============================== 설정 -->
+  <section id="tab-settings" class="tab hidden">
+    <header class="bar">
+      <button type="button" class="ibtn back hidden" id="set-back" aria-label="뒤로">‹</button>
+      <h1 class="title"><span data-deco>♡</span> <span id="set-title">설정</span> <span data-deco>♡</span></h1>
+      <span class="ibtn ghost"></span>
+    </header>
+    <div id="settings" class="page scroll"></div>
+  </section>
+
+  <div id="savebar" class="savebar hidden">
+    <span>바뀐 설정이 있어요</span>
+    <button type="button" class="btn" id="btn-revert">되돌리기</button>
+    <button type="button" class="btn main" id="btn-save">저장</button>
+  </div>
+
+  <nav id="tabs">
+    <button type="button" data-tab="chat" class="on"><span class="icon"></span><span class="lbl">채팅</span></button>
+    <button type="button" data-tab="letter"><span class="icon"></span><span class="lbl">편지</span></button>
+    <button type="button" data-tab="settings"><span class="icon"></span><span class="lbl">설정</span></button>
+  </nav>
+</div>
+
+<!-- ============================== 처음 설정 -->
+<div id="setup" class="setup hidden"></div>
+
+<!-- ============================== 겹쳐 뜨는 것들 -->
+<div id="overlay" class="overlay hidden"></div>
+<div id="sheet" class="sheet hidden"></div>
+<div id="modal" class="modal hidden"></div>
+<div id="viewer" class="viewer hidden"><img alt=""></div>
+<div id="toast" class="toast"></div>
+
+<script src="core.js"></script>
+<script src="theme.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

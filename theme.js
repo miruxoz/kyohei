@@ -1,0 +1,261 @@
+/* ==========================================================================
+   theme.js — 着せかえ(갈아입히기) 테마
+   - 테마 한 세트 = 글꼴 + 색 + 배경 무늬(또는 내 사진) + 말풍선 모양 + 하단 탭 아이콘
+   - 무늬·아이콘은 전부 여기서 그린 오리지널 도트 그림 (외부 캐릭터 없음)
+   - Theme.apply(theme, resolveImage) 로 화면에 입힘. resolveImage(path, mime) → Promise<blob 주소>
+   ========================================================================== */
+(function (g) {
+    'use strict';
+
+    // ---------------------------------------------------------------- 글꼴
+    var FONTS = {
+        thinmulmaru: { name: 'ThinMulmaru (얇은 물마루)', css: "'ThinMulmaru', 'Mona12', sans-serif" },
+        mona12: { name: 'Mona12', css: "'Mona12', 'ThinMulmaru', sans-serif" },
+        umdot12: { name: 'Umdot12', css: "'Umdot12', 'Mona12', sans-serif" },
+        system: { name: '기기 기본 글꼴', css: "-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif" }
+    };
+
+    var BUBBLES = {
+        sticker: '스티커 (흰 테두리 + 그림자)',
+        round: '말랑 (꼬리 달린 둥근 말풍선)',
+        square: '네모 창 (옛날 홈페이지 창)',
+        pixel: '도트 (계단 모서리)',
+        dashed: '점선 편지지'
+    };
+
+    var PATTERNS = {
+        candy: '별·하트·야구공 도트',
+        hearts: '하트 도트',
+        gingham: '깅엄 체크',
+        dots: '물방울',
+        stripe: '캔디 줄무늬',
+        clouds: '도트 구름',
+        stars: '밤하늘 별',
+        plain: '무늬 없음'
+    };
+
+    var ICONSETS = { pixel: '도트 아이콘', line: '얇은 선 아이콘', heart: '하트 도트 아이콘' };
+
+    // ---------------------------------------------------------------- 기본 테마 (전부 오리지널)
+    //   c: bg 배경 · p1~p3 무늬 색 · bar 위 막대 · tab 아래 탭 · panel 카드 · line 테두리 · text 글자 · sub 흐린 글자
+    //      accent 포인트 · accentText 포인트 위 글자 · me/meText/meLine 내 말풍선 · ai/aiText/aiLine 상대 말풍선 · shadow 그림자
+    var PRESETS = [
+        {
+            id: 'candy', name: '딸기우유 초코', deco: '♡', font: 'thinmulmaru', fs: 15, bubble: 'sticker', pattern: 'candy', icons: 'pixel',
+            c: { bg: '#fff8ec', p1: '#f3a6c8', p2: '#9fd3f2', p3: '#6b4433', bar: '#fbd9e8', tab: '#fffdf8', panel: '#fffdf8',
+                line: '#2a1f1d', text: '#111111', sub: '#8a7b78', accent: '#ef8fbf', accentText: '#111111',
+                me: '#f8c8dd', meText: '#111111', meLine: '#2a1f1d', ai: '#ffffff', aiText: '#111111', aiLine: '#2a1f1d', shadow: '#c9a99a' }
+        },
+        {
+            id: 'soda', name: '소다 하늘', deco: '☁', font: 'mona12', fs: 15, bubble: 'round', pattern: 'clouds', icons: 'pixel',
+            c: { bg: '#cfeaf8', p1: '#ffffff', p2: '#f6b9d3', p3: '#8cc6ea', bar: '#e9f6fd', tab: '#ffffff', panel: '#ffffff',
+                line: '#1f2a33', text: '#111111', sub: '#6f8796', accent: '#77bfe8', accentText: '#111111',
+                me: '#bfe6fb', meText: '#111111', meLine: '#1f2a33', ai: '#ffffff', aiText: '#111111', aiLine: '#1f2a33', shadow: '#9cc8e0' }
+        },
+        {
+            id: 'choco', name: '초코 체크', deco: '✦', font: 'umdot12', fs: 15, bubble: 'square', pattern: 'gingham', icons: 'pixel',
+            c: { bg: '#fff6e6', p1: '#c79a80', p2: '#f3b5cf', p3: '#6b4433', bar: '#f1dccb', tab: '#fffaf1', panel: '#fffaf1',
+                line: '#2b1d17', text: '#111111', sub: '#8d7465', accent: '#b98466', accentText: '#ffffff',
+                me: '#ecd6c4', meText: '#111111', meLine: '#2b1d17', ai: '#fffdf8', aiText: '#111111', aiLine: '#2b1d17', shadow: '#b08f7b' }
+        },
+        {
+            id: 'strawberry', name: '딸기 물방울', deco: '❀', font: 'thinmulmaru', fs: 15, bubble: 'dashed', pattern: 'dots', icons: 'heart',
+            c: { bg: '#fde4ef', p1: '#ffffff', p2: '#f5b8d2', p3: '#a9d8f3', bar: '#ffffff', tab: '#ffffff', panel: '#fffafc',
+                line: '#2a1d22', text: '#111111', sub: '#9a7f8a', accent: '#ee92bf', accentText: '#111111',
+                me: '#ffffff', meText: '#111111', meLine: '#e17fae', ai: '#fff6d9', aiText: '#111111', aiLine: '#c99a6e', shadow: '#f0b6cf' }
+        },
+        {
+            id: 'mint', name: '민트 캔디', deco: '✧', font: 'mona12', fs: 15, bubble: 'pixel', pattern: 'stripe', icons: 'pixel',
+            c: { bg: '#e9f8f1', p1: '#c6eedd', p2: '#f6c3d9', p3: '#5f9e86', bar: '#d6f3e7', tab: '#fbfffd', panel: '#fbfffd',
+                line: '#18261f', text: '#111111', sub: '#6d8b7e', accent: '#7fd1ae', accentText: '#111111',
+                me: '#c9f0de', meText: '#111111', meLine: '#18261f', ai: '#ffffff', aiText: '#111111', aiLine: '#18261f', shadow: '#9dcdb8' }
+        },
+        {
+            id: 'night', name: '별밤 (다크)', deco: '☆', font: 'thinmulmaru', fs: 15, bubble: 'sticker', pattern: 'stars', icons: 'pixel', dark: true,
+            c: { bg: '#1d2140', p1: '#fff1a8', p2: '#f6b6d3', p3: '#9fd3f2', bar: '#262b52', tab: '#20244a', panel: '#262b52',
+                line: '#0b0d22', text: '#f5f3ff', sub: '#a6a9cf', accent: '#f3a6c8', accentText: '#111111',
+                me: '#f6bfd8', meText: '#111111', meLine: '#0b0d22', ai: '#343a6e', aiText: '#f5f3ff', aiLine: '#0b0d22', shadow: '#0b0d22' }
+        }
+    ];
+
+    // ---------------------------------------------------------------- 도트 그림
+    //   글자 하나 = 한 칸. 팔레트에 없는 글자(.)는 빈칸. 가로로 이어진 칸은 하나로 합쳐 그림
+    function pix(rows, pal, s, ox, oy) {
+        var out = '';
+        rows.forEach(function (r, y) {
+            var x = 0;
+            while (x < r.length) {
+                var ch = r[x], w = 1;
+                while (x + w < r.length && r[x + w] === ch) w++;
+                if (pal[ch]) out += '<rect x="' + ((ox || 0) + x * s) + '" y="' + ((oy || 0) + y * s) + '" width="' + (w * s) + '" height="' + s + '" fill="' + pal[ch] + '"/>';
+                x += w;
+            }
+        });
+        return out;
+    }
+
+    var SPRITE = {
+        star: ['..a..', '.aaa.', 'aaaaa', '.aaa.', '.a.a.'],
+        heart: ['.aa.aa.', 'aaaaaaa', 'aaaaaaa', '.aaaaa.', '..aaa..', '...a...'],
+        ball: ['..oooo..', '.owwwwo.', 'orwwwwro', 'owrwwrwo', 'owrwwrwo', 'orwwwwro', '.owwwwo.', '..oooo..'],
+        spark: ['.a.', 'aaa', '.a.'],
+        dot: ['a'],
+        cloud: ['....aaa.....', '..aaaaaaa...', '.aaaaaaaaaa.', 'aaaaaaaaaaaa', '.aaaaaaaaaa.']
+    };
+
+    function svgURL(w, h, inner, bg) {
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h +
+            '" shape-rendering="crispEdges">' + (bg ? '<rect width="100%" height="100%" fill="' + bg + '"/>' : '') + inner + '</svg>';
+        return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
+    }
+
+    function ball(c, x, y) { return pix(SPRITE.ball, { o: c.p3, w: '#ffffff', r: '#e2566f' }, 2, x, y); }
+
+    var MAKE = {
+        candy: function (c) {
+            return [128, pix(SPRITE.heart, { a: c.p1 }, 2, 8, 10) + pix(SPRITE.star, { a: c.p2 }, 2, 70, 6) +
+                ball(c, 38, 56) + pix(SPRITE.star, { a: c.p1 }, 2, 100, 54) + pix(SPRITE.heart, { a: c.p2 }, 2, 84, 100) +
+                pix(SPRITE.spark, { a: c.p3 }, 2, 16, 96) + pix(SPRITE.spark, { a: c.p1 }, 2, 112, 26) +
+                pix(SPRITE.dot, { a: c.p3 }, 2, 52, 30) + pix(SPRITE.dot, { a: c.p2 }, 2, 6, 66) + pix(SPRITE.dot, { a: c.p1 }, 2, 60, 112)];
+        },
+        hearts: function (c) {
+            return [72, pix(SPRITE.heart, { a: c.p1 }, 2, 6, 8) + pix(SPRITE.heart, { a: c.p2 }, 2, 42, 44) +
+                pix(SPRITE.dot, { a: c.p3 }, 2, 50, 14) + pix(SPRITE.dot, { a: c.p3 }, 2, 14, 54)];
+        },
+        gingham: function (c) {
+            return [32, '<rect x="0" y="0" width="16" height="32" fill="' + c.p1 + '" opacity=".28"/>' +
+                '<rect x="0" y="0" width="32" height="16" fill="' + c.p1 + '" opacity=".28"/>' +
+                pix(SPRITE.heart, { a: c.p2 }, 1, 20, 21)];
+        },
+        dots: function (c) {
+            return [40, '<circle cx="10" cy="10" r="5" fill="' + c.p1 + '"/><circle cx="30" cy="30" r="5" fill="' + c.p1 + '"/>' +
+                pix(SPRITE.dot, { a: c.p2 }, 2, 29, 9) + pix(SPRITE.dot, { a: c.p3 }, 2, 9, 29)];
+        },
+        stripe: function (c) {
+            return [36, '<rect x="0" y="0" width="12" height="36" fill="' + c.p1 + '"/>' +
+                pix(SPRITE.spark, { a: c.p2 }, 2, 21, 6) + pix(SPRITE.dot, { a: c.p3 }, 2, 23, 26)];
+        },
+        clouds: function (c) {
+            return [140, pix(SPRITE.cloud, { a: c.p1 }, 3, 8, 14) + pix(SPRITE.cloud, { a: c.p1 }, 3, 78, 84) +
+                pix(SPRITE.star, { a: c.p2 }, 2, 96, 24) + pix(SPRITE.spark, { a: c.p3 }, 2, 26, 104) +
+                pix(SPRITE.heart, { a: c.p2 }, 2, 40, 60) + pix(SPRITE.dot, { a: c.p1 }, 2, 120, 60)];
+        },
+        stars: function (c) {
+            return [140, pix(SPRITE.star, { a: c.p1 }, 2, 14, 18) + pix(SPRITE.spark, { a: c.p2 }, 2, 80, 10) +
+                pix(SPRITE.star, { a: c.p3 }, 2, 96, 76) + pix(SPRITE.spark, { a: c.p1 }, 2, 40, 96) +
+                pix(SPRITE.heart, { a: c.p2 }, 2, 54, 50) + pix(SPRITE.dot, { a: c.p1 }, 2, 120, 40) +
+                pix(SPRITE.dot, { a: c.p3 }, 2, 10, 70) + pix(SPRITE.dot, { a: c.p2 }, 2, 110, 124) + pix(SPRITE.dot, { a: c.p1 }, 2, 70, 130)];
+        },
+        plain: function () { return null; }
+    };
+
+    function patternCSS(kind, c) {
+        var r = (MAKE[kind] || MAKE.candy)(c);
+        if (!r) return 'none';
+        return svgURL(r[0], r[0], r[1]);
+    }
+
+    // ---------------------------------------------------------------- 하단 탭 아이콘 (currentColor = 선, .f = 채움)
+    var ICON_PIX = {
+        chat: ['..ooooooooo..', '.offfffffffo.', 'offfffffffffo', 'offoffoffoffo', 'offfffffffffo', '.offfffffffo.',
+            '..oofooooooo.', '...ofo.......', '...oo........'],
+        letter: ['ooooooooooooo', 'oofffffffffoo', 'ofofffffffofo', 'offofffffoffo', 'offfofffofffo',
+            'offffofoffffo', 'offfffofffffo', 'offfffffffffo', 'ooooooooooooo'],
+        settings: ['.....ooo.....', '.oo..ofo..oo.', '.ofooofooofo.', '..offfffffo..', '.ooffoooffoo.', 'offfo...offfo',
+            'offfo...offfo', 'offfo...offfo', '.ooffoooffoo.', '..offfffffo..', '.ofooofooofo.', '.oo..ofo..oo.', '.....ooo.....']
+    };
+    var ICON_HEART = {
+        chat: ['..ooo.ooo..', '.offfofffo.', 'offwffffffo', 'offfffffffo', 'offfffffffo', '.offfffffo.', '..offfffo..', '...offfo...', '....ofo....', '.....o.....'],
+        letter: ['ooooooooooo', 'oofffffffoo', 'ofofffffofo', 'offofffoffo', 'offfofofffo', 'offffoffffo', 'offfffffffo', 'ooooooooooo'],
+        settings: ['oo.......oo', 'ofoo...oofo', 'offfo.offfo', 'offffoffffo', 'offfooofffo', 'offo.o.offo', 'ooo.ofo.ooo', '....ofo....', '....o.o....']
+    };
+
+    function pixIcon(rows) {
+        var w = rows[0].length, h = rows.length, s = 2;
+        return '<svg class="ico" viewBox="0 0 ' + (w * s) + ' ' + (h * s) + '" shape-rendering="crispEdges" aria-hidden="true">' +
+            pix(rows, { o: 'currentColor' }, s) + '<g class="f">' + pix(rows, { f: 'currentColor' }, s) + '</g>' +
+            pix(rows, { w: '#fff' }, s) + '</svg>';
+    }
+    var LINE = {
+        chat: '<path d="M4 5h16v11H10l-4 3v-3H4z"/><path d="M8 10.5h.01M12 10.5h.01M16 10.5h.01" stroke-width="2.2" stroke-linecap="round"/>',
+        letter: '<rect x="3.5" y="6" width="17" height="12"/><path d="M3.5 6.5l8.5 6.5 8.5-6.5"/>',
+        settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>'
+    };
+    function icon(set, tab) {
+        if (set === 'line') return '<svg class="ico line" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">' + LINE[tab] + '</svg>';
+        return pixIcon((set === 'heart' ? ICON_HEART : ICON_PIX)[tab]);
+    }
+
+    // ---------------------------------------------------------------- 그 밖 도트 그림 (꾸밈용)
+    function sprite(name, color, s) {
+        var rows = SPRITE[name], pal = name === 'ball' ? { o: color || '#6b4433', w: '#fff', r: '#e2566f' } : { a: color || 'currentColor' };
+        s = s || 2;
+        return '<svg class="spr" width="' + (rows[0].length * s) + '" height="' + (rows.length * s) + '" shape-rendering="crispEdges" aria-hidden="true">' +
+            pix(rows, pal, s) + '</svg>';
+    }
+
+    // ---------------------------------------------------------------- 입히기
+    var HEX = /^#[0-9a-f]{3,8}$/i;
+    function clean(t) {                       // 저장된 테마에 이상한 값이 섞여도 안전하게
+        var base = PRESETS.filter(function (p) { return p.id === t.base; })[0] || PRESETS[0];
+        var c = {};
+        Object.keys(base.c).forEach(function (k) { c[k] = HEX.test((t.c || {})[k]) ? t.c[k] : base.c[k]; });
+        return {
+            id: t.id, name: String(t.name || '내 테마').slice(0, 30), deco: String(t.deco || base.deco || '♡').slice(0, 2),
+            font: FONTS[t.font] ? t.font : base.font, fs: Math.min(20, Math.max(11, +t.fs || base.fs)),
+            bubble: BUBBLES[t.bubble] ? t.bubble : base.bubble, pattern: PATTERNS[t.pattern] ? t.pattern : base.pattern,
+            icons: ICONSETS[t.icons] ? t.icons : base.icons, c: c, base: t.base || base.id, dark: !!t.dark,
+            bgImg: t.bgImg && t.bgImg.path ? { path: String(t.bgImg.path), mime: String(t.bgImg.mime || ''), fit: t.bgImg.fit === 'tile' ? 'tile' : 'cover' } : null,
+            iconImg: t.iconImg || {}
+        };
+    }
+
+    var applySeq = 0;
+    function apply(t, resolveImage) {
+        t = clean(t);
+        var root = document.documentElement, st = root.style, seq = ++applySeq;
+        Object.keys(t.c).forEach(function (k) { st.setProperty('--' + k, t.c[k]); });
+        st.setProperty('--font', FONTS[t.font].css);
+        st.setProperty('--fs', t.fs + 'px');
+        st.setProperty('--pattern', patternCSS(t.pattern, t.c));
+        st.setProperty('--bg-img', 'none');
+        root.dataset.bubble = t.bubble;
+        root.dataset.bgfit = t.bgImg ? t.bgImg.fit : '';
+        root.dataset.dark = t.dark ? '1' : '';
+        root.style.colorScheme = t.dark ? 'dark' : 'light';
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', t.c.bar);
+        document.querySelectorAll('[data-deco]').forEach(function (el) { el.textContent = t.deco; });
+        if (t.bgImg && resolveImage) {
+            resolveImage(t.bgImg.path, t.bgImg.mime).then(function (u) {
+                if (u && seq === applySeq) st.setProperty('--bg-img', 'url("' + u + '")');
+            }).catch(function () {});
+        }
+        // 탭 아이콘
+        ['chat', 'letter', 'settings'].forEach(function (tab) {
+            var box = document.querySelector('#tabs [data-tab="' + tab + '"] .icon');
+            if (!box) return;
+            var im = t.iconImg[tab];
+            box.innerHTML = icon(t.icons, tab);
+            if (im && im.path && resolveImage) {
+                resolveImage(im.path, im.mime).then(function (u) {
+                    if (u && seq === applySeq) box.innerHTML = '<img class="ico img" alt="" src="' + u + '">';
+                }).catch(function () {});
+            }
+        });
+        return t;
+    }
+
+    // 테마 고르기 화면의 작은 미리보기 (배경 + 말풍선 두 개)
+    function previewStyle(t) {
+        t = clean(t);
+        return '--bg:' + t.c.bg + ';--pattern:' + patternCSS(t.pattern, t.c).replace(/"/g, "'") + ';--me:' + t.c.me + ';--ai:' + t.c.ai +
+            ';--meLine:' + t.c.meLine + ';--aiLine:' + t.c.aiLine + ';--meText:' + t.c.meText + ';--aiText:' + t.c.aiText + ';--bar:' + t.c.bar +
+            ';--line:' + t.c.line + ';--font:' + FONTS[t.font].css.replace(/"/g, "'") + ';--shadow:' + t.c.shadow;
+    }
+
+    g.Theme = {
+        PRESETS: PRESETS, FONTS: FONTS, BUBBLES: BUBBLES, PATTERNS: PATTERNS, ICONSETS: ICONSETS,
+        apply: apply, clean: clean, icon: icon, sprite: sprite, previewStyle: previewStyle, patternCSS: patternCSS
+    };
+})(window);

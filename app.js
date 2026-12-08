@@ -1,0 +1,1169 @@
+/* ==========================================================================
+   app.js — 쿄헤이 메신저 화면 동작
+   - 데이터는 전부 Core.readJSON / Core.modifyJSON 으로 (암호화된 data/*.json)
+   - 콘솔에 대화·토큰·열쇠를 찍지 않음
+   ========================================================================== */
+(function () {
+    'use strict';
+
+    var CHAT = 'data/chat.json', CONF = 'data/config.json', THEME = 'data/theme.json', PUSH = 'data/push.json';
+    var EMPTY = function () { return { chat: [], letters: {}, memory: { summary: '', upto: '' } }; };
+    var OOC_RE = /\*\s*OOC\s*[:：][\s\S]*?\*/gi;
+    var PHOTO_RE = /^\(\s*사진\s*[:：]\s*([^()]+?)\s*\)$/;
+    var DEFAULT_CONF = {
+        ai_name: '쿄헤이', ai_full: '사쿠라바 쿄헤이 · 桜庭 恭平', user_name: '세이', timezone: 'Asia/Seoul', provider: 'both',
+        prompt: {}, models: { main: [], light: [] }, think: { chat: 'high', letter: 'high' }, temperature: 0.95,
+        max_bubbles: 4, one_sentence: false, max_chat_replies_per_day: 60, max_letter_replies: 5,
+        memory_every: 40, memory_chars: 600, history: 30, history_days: 3
+    };
+    var DEF = { temperature: 0.95, max_bubbles: 4, max_chat_replies_per_day: 60, max_letter_replies: 5, memory_every: 40, memory_chars: 600, history: 30, history_days: 3 };
+
+    var S = {
+        chat: EMPTY(), conf: {}, draft: {}, theme: { use: 'candy', dark: 'night', mine: [], emoji: [] }, push: null,
+        tab: 'chat', shown: 200, running: false, again: false, timer: null, saving: [], failed: {}, letterBusy: {},
+        letterOpen: null, setPage: null, loaded: false
+    };
+
+    // ---------------------------------------------------------------- 작은 도구
+    var $ = function (s, el) { return (el || document).querySelector(s); };
+    var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function clone(o) { return JSON.parse(JSON.stringify(o == null ? null : o)); }
+    function stamp(d) {   // 2026-11-28T20:00:05+09:00 (ai.py 와 같은 모양)
+        d = d || new Date();
+        var p = function (n) { return String(Math.abs(n)).padStart(2, '0'); }, o = -d.getTimezoneOffset();
+        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) +
+            (o >= 0 ? '+' : '-') + p(Math.trunc(o / 60)) + ':' + p(o % 60);
+    }
+    var uid = function (pre) { return pre + Date.now().toString(16) + Math.random().toString(16).slice(2, 6); };
+    function ymd(d) { var p = function (n) { return String(n).padStart(2, '0'); }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
+    function letterDay() { return ymd(new Date(Date.now() - 5 * 3600e3)); }      // 새벽 5시 전은 어제
+    var WEEK = '일월화수목금토';
+    function dayLabel(day) { var d = new Date(day.slice(0, 10) + 'T12:00:00'); return d.getFullYear() + '년 ' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + WEEK[d.getDay()] + '요일'; }
+    function timeLabel(at) { var h = +at.slice(11, 13), m = at.slice(14, 16); return (h < 12 ? '오전 ' : '오후 ') + ((h % 12) || 12) + ':' + m; }
+    function getp(o, p) { return p.split('.').reduce(function (a, k) { return a == null ? a : a[k]; }, o); }
+    function setp(o, p, v) { var ks = p.split('.'), last = ks.pop(); ks.forEach(function (k) { if (!o[k] || typeof o[k] !== 'object') o[k] = {}; o = o[k]; }); o[last] = v; }
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function conf(k) { var v = S.conf[k]; return v == null || v === '' ? (DEF[k] != null ? DEF[k] : DEFAULT_CONF[k]) : v; }
+    function aiName() { return conf('ai_name') || '쿄헤이'; }
+    function stripOOC(t) { return String(t || '').replace(OOC_RE, ' ').replace(/[ \t]{2,}/g, ' ').trim(); }
+    function isTouch() { return matchMedia('(pointer: coarse)').matches; }
+    function b64url(u8) { return Core.b64(u8).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+    function siteURL() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
+
+    // ---------------------------------------------------------------- 토스트 · 확인 창 · 시트
+    var toastT;
+    function toast(msg, ms) {
+        var t = $('#toast'); t.textContent = msg; t.classList.add('show');
+        clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove('show'); }, ms || 2000);
+    }
+    function modal(html, buttons) {          // buttons: [{label, value, cls}] → Promise(value)
+        return new Promise(function (resolve) {
+            var m = $('#modal');
+            m.innerHTML = '<div class="mb"><div class="win-t"><i></i><b>♡ message</b><i></i></div><div class="mc">' + html + '</div><div class="btns">' +
+                buttons.map(function (b, i) { return '<button type="button" class="btn ' + (b.cls || '') + '" data-i="' + i + '">' + esc(b.label) + '</button>'; }).join('') + '</div></div>';
+            m.classList.remove('hidden');
+            var done = function (v) { m.classList.add('hidden'); m.innerHTML = ''; resolve(v); };
+            m.onclick = function (e) {
+                var b = e.target.closest('[data-i]');
+                if (b) { var bt = buttons[+b.dataset.i]; done(typeof bt.value === 'function' ? bt.value(m) : bt.value); }
+                else if (e.target === m) done(null);
+            };
+            var ta = $('textarea', m); if (ta) { autoGrow(ta); ta.addEventListener('input', function () { autoGrow(ta); }); setTimeout(function () { ta.focus(); }, 50); }
+        });
+    }
+    function confirmBox(msg, ok) { return modal(esc(msg), [{ label: '취소', value: false }, { label: ok || '확인', value: true, cls: 'main' }]); }
+    function editBox(title, text) {
+        return modal('<div class="f-t">' + esc(title) + '</div><textarea class="in">' + esc(text) + '</textarea>',
+            [{ label: '취소', value: null }, { label: '저장', cls: 'main', value: function (m) { return $('textarea', m).value; } }]);
+    }
+    function sheet(preview, items) {        // items: [{label, fn}]
+        var sh = $('#sheet');
+        sh.innerHTML = '<div class="sh">' + (preview ? '<div class="sh-prev">' + esc(preview) + '</div>' : '') +
+            items.map(function (it, i) { return '<button type="button" data-i="' + i + '">' + esc(it.label) + '</button>'; }).join('') +
+            '<button type="button" data-i="x">닫기</button></div>';
+        sh.classList.remove('hidden');
+        sh.onclick = function (e) {
+            var b = e.target.closest('[data-i]');
+            if (!b && e.target !== sh) return;
+            sh.classList.add('hidden');
+            if (b && b.dataset.i !== 'x') items[+b.dataset.i].fn();
+        };
+    }
+    function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, ta.classList.contains('in') ? 600 : 132) + 'px'; }
+    async function copy(text) {
+        try { await navigator.clipboard.writeText(text); toast('복사했어요'); }
+        catch (e) { var t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); toast('복사했어요'); }
+    }
+    function errText(e) {
+        if (!e) return '문제가 생겼어요';
+        if (e.code === 'notoken') return 'GitHub 토큰을 먼저 넣어 주세요 (설정 → 이 기기)';
+        if (e.code === 'nokey') return '이 기기에 열쇠가 없어요 (설정 → 이 기기)';
+        if (e.code === 'badkey') return '열쇠가 맞지 않아요 (설정 → 이 기기)';
+        if (e.status === 401 || e.status === 403 || e.status === 404) return '토큰 권한(Contents·Actions 읽기/쓰기)을 확인해 주세요';
+        return e.message || '문제가 생겼어요';
+    }
+
+    // 꾹 누르기 (500ms) · PC 오른쪽 클릭
+    function longPress(container, selector, fn) {
+        var timer = null, sx = 0, sy = 0, fired = false;
+        container.addEventListener('pointerdown', function (e) {
+            var el = e.target.closest(selector); if (!el) return;
+            fired = false; sx = e.clientX; sy = e.clientY;
+            clearTimeout(timer);
+            timer = setTimeout(function () { fired = true; if (navigator.vibrate) navigator.vibrate(12); fn(el); }, 500);
+        });
+        var cancel = function () { clearTimeout(timer); };
+        container.addEventListener('pointermove', function (e) { if (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10) cancel(); });
+        container.addEventListener('pointerup', cancel);
+        container.addEventListener('pointercancel', cancel);
+        container.addEventListener('scroll', cancel, true);
+        container.addEventListener('contextmenu', function (e) {
+            var el = e.target.closest(selector); if (!el) return;
+            e.preventDefault(); clearTimeout(timer); if (!fired) fn(el); fired = false;
+        });
+        container.addEventListener('click', function (e) { if (fired && e.target.closest(selector)) { e.stopPropagation(); e.preventDefault(); fired = false; } }, true);
+    }
+
+    // ---------------------------------------------------------------- 사진 (테마·이모지용: GIF·PNG 투명도 그대로)
+    var assetCache = {};
+    async function readRaw(p) {
+        var u = '/contents/' + p.split('/').map(encodeURIComponent).join('/') + '?ref=main&t=' + Date.now();
+        var res = await Core.api(u, { raw: true });
+        if (!res.ok) return null;
+        var j = await res.json();
+        if (j.encoding === 'base64' && j.content) return new TextDecoder().decode(Core.unb64(j.content));
+        var r2 = await Core.api(u, { raw: true, headers: { Accept: 'application/vnd.github.raw' } });
+        return r2.text();
+    }
+    function assetURL(p, mime) {
+        if (!p) return Promise.resolve('');
+        if (!assetCache[p]) {
+            assetCache[p] = readRaw(p).then(async function (txt) {
+                if (!txt) return '';
+                return URL.createObjectURL(new Blob([await Core.unseal(txt)], { type: mime || 'image/png' }));
+            }).catch(function () { delete assetCache[p]; return ''; });
+        }
+        return assetCache[p];
+    }
+    async function uploadAsset(file, kind) {       // kind: bg | icon | emoji
+        var mime = file.type || 'image/png', bytes;
+        if (mime === 'image/gif') {
+            if (file.size > 2 * 1024 * 1024) throw new Error('GIF는 2MB 이하만 올릴 수 있어요');
+            bytes = new Uint8Array(await file.arrayBuffer());       // 움직이는 GIF 그대로
+        } else {
+            var max = kind === 'bg' ? 1600 : kind === 'icon' ? 192 : 160;
+            var bmp = await createImageBitmap(file), s = Math.min(1, max / Math.max(bmp.width, bmp.height));
+            var c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+            var ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = kind === 'bg'; ctx.drawImage(bmp, 0, 0, c.width, c.height);
+            mime = kind === 'bg' && mime !== 'image/png' ? 'image/jpeg' : 'image/png';
+            var blob = await new Promise(function (r) { c.toBlob(r, mime, 0.88); });
+            bytes = new Uint8Array(await blob.arrayBuffer());
+        }
+        var p = 'data/images/theme/' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + '.enc';
+        var sealed = await Core.seal(bytes);
+        await Core.api('/contents/' + p, { method: 'PUT', body: { message: '테마 사진', content: btoa(sealed), branch: 'main' } });
+        assetCache[p] = Promise.resolve(URL.createObjectURL(new Blob([bytes], { type: mime })));
+        return { path: p, mime: mime };
+    }
+    var picURL = {};     // 채팅 사진: 이미 받은 주소는 바로
+    function loadPics(root) {
+        $$('img[data-src]', root).forEach(function (img) {
+            var p = img.dataset.src;
+            if (picURL[p]) { img.src = picURL[p]; img.parentNode.classList.remove('loading'); return; }
+            Core.imageURL(p).then(function (u) { picURL[p] = u; img.src = u; img.parentNode.classList.remove('loading'); }).catch(function () {});
+        });
+    }
+
+    // ---------------------------------------------------------------- 테마
+    function allThemes() { return Theme.PRESETS.concat((S.theme.mine || []).map(Theme.clean)); }
+    function findTheme(id) { return allThemes().filter(function (t) { return t.id === id; })[0]; }
+    var darkMQ = matchMedia('(prefers-color-scheme: dark)');
+    function currentThemeId() { return darkMQ.matches && S.theme.dark && S.theme.dark !== 'same' ? S.theme.dark : S.theme.use; }
+    var emojiURL = {};
+    function applyTheme(t) {
+        Theme.apply(t || findTheme(currentThemeId()) || Theme.PRESETS[0], assetURL);
+    }
+    function loadEmoji() {
+        (S.theme.emoji || []).forEach(function (em) {
+            if (emojiURL[em.name]) return;
+            assetURL(em.path, em.mime).then(function (u) { if (u) { emojiURL[em.name] = u; renderChatSoon(); } });
+        });
+    }
+    function cacheTheme() { try { localStorage.setItem('theme_cache', JSON.stringify(S.theme)); } catch (e) {} }
+
+    // ---------------------------------------------------------------- 글자 → 말풍선 HTML
+    function fmt(text) {
+        var h = esc(text).replace(/https?:\/\/[^\s<]+[^\s<.,!?)\]'"]/g, function (u) {
+            return '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + '</a>';
+        });
+        return h.replace(/:([0-9A-Za-z_가-힣ㄱ-ㅎ-]{1,20}):/g, function (all, n) {
+            return emojiURL[n] ? '<img class="text-emoji" alt=":' + n + ':" src="' + emojiURL[n] + '">' : all;
+        });
+    }
+    function avatarHTML(cls) {
+        var p = S.conf.ai_photo;
+        var inner = p && picURL[p] ? '<img alt="" src="' + picURL[p] + '">' : p ? '<img alt="" data-src="' + esc(p) + '">' : esc(aiName().slice(0, 1));
+        return '<span class="av ' + (cls || '') + '">' + inner + '</span>';
+    }
+
+    // 한 사람이 같은 분(minute)에 보낸 묶음
+    function sameGroup(a, b) { return a && b && a.from === b.from && a.at.slice(0, 16) === b.at.slice(0, 16); }
+
+    function bubbleHTML(r, opts) {
+        var raw = String(r.text || ''), shown = r.from === 'me' ? stripOOC(raw) : raw, inner, cls = 'bub';
+        if (r.from === 'me' && !shown && !r.img) { cls += ' chip'; inner = 'OOC'; }
+        else if (r.img) {
+            cls += ' with-pic';
+            inner = '<span class="pic loading ' + (r.land ? 'land' : '') + '"><img alt="보낸 사진" data-src="' + esc(r.img) + '"></span>';
+            if (shown) inner += '</div><div class="bub" data-id="' + esc(r.id) + '">' + fmt(shown);
+        } else if (r.from === 'ai' && PHOTO_RE.test(raw.trim())) {
+            cls += ' with-pic';
+            var cap = PHOTO_RE.exec(raw.trim())[1];
+            inner = '<span class="pcard ' + (/풍경|노을|하늘|바다|창밖|거리|가로|야경|경기장/.test(cap) ? 'land' : '') + '"><span class="cam">📷</span><span class="cap">' + fmt(cap) + '</span></span>';
+        } else inner = fmt(shown);
+        if (opts && opts.tail) cls += ' tail';
+        return '<div class="' + cls + '" data-id="' + esc(r.id) + '">' + (r.fav ? '<span class="fav">♥</span>' : '') + inner + '</div>';
+    }
+
+    // rows → HTML (채팅 · 보관함 · 편지 답장에 같이 씀)
+    function rowsHTML(rows, opts) {
+        opts = opts || {};
+        var out = [], answered = S.chat.answered_upto || '';
+        rows.forEach(function (r, i) {
+            var prev = rows[i - 1], next = rows[i + 1];
+            if (!opts.noDays && (!prev || prev.at.slice(0, 10) !== r.at.slice(0, 10))) out.push('<div class="day">' + dayLabel(r.at) + '</div>');
+            var newDay = prev && prev.at.slice(0, 10) !== r.at.slice(0, 10);
+            var head = r.from === 'ai' && (!prev || prev.from !== 'ai' || newDay);
+            var showTime = !sameGroup(r, next);
+            var gap = prev && prev.from !== r.from;
+            var meta = '';
+            if (showTime) {
+                var read = r.from === 'me' && !opts.noRead && answered && r.at <= answered;
+                meta = '<span class="meta">' + (read ? '<span class="read">읽음</span><br>' : '') + timeLabel(r.at) + '</span>';
+            }
+            var retry = r.from === 'me' && S.failed[r.id] && !opts.noRead ? '<button type="button" class="retry" data-retry="1" aria-label="다시 요청">↻</button>' : '';
+            out.push('<div class="row ' + r.from + (gap ? ' gap' : '') + '" data-row="' + esc(r.id) + '">' +
+                (r.from === 'ai' ? (head ? avatarHTML() : '<span class="av blank"></span>') : '') +
+                '<div class="col">' + (head ? '<div class="nm">' + esc(opts.aiLabel || aiName()) + '</div>' : '') +
+                '<div class="line">' + bubbleHTML(r, { tail: head || (r.from === 'me' && (!prev || prev.from !== 'me')) }) + meta + retry + '</div></div></div>');
+        });
+        return out.join('');
+    }
+
+    // ---------------------------------------------------------------- 채팅 그리기
+    var log = null, renderQueued = false;
+    function nearBottom() { return log.scrollHeight - log.scrollTop - log.clientHeight < 120; }
+    function toBottom() { log.scrollTop = log.scrollHeight; requestAnimationFrame(function () { log.scrollTop = log.scrollHeight; }); }
+    function renderChatSoon() { if (renderQueued) return; renderQueued = true; requestAnimationFrame(function () { renderQueued = false; renderChat(); }); }
+    function renderChat(stick) {
+        var rows = S.chat.chat || [], start = Math.max(0, rows.length - S.shown);
+        var wasBottom = stick || nearBottom(), fromBottom = log.scrollHeight - log.scrollTop;
+        var html = start > 0 ? '<button type="button" class="more" id="more">▲ 이전 대화 더 보기</button>' : '';
+        if (!rows.length) html += '<div class="empty">' + Theme.sprite('heart', 'var(--accent)', 3) + '<br><br>' + esc(aiName()) + '에게 첫 메시지를 보내 보세요</div>';
+        html += rowsHTML(rows.slice(start));
+        if (S.running) html += '<div class="row ai gap">' + avatarHTML() + '<div class="col"><div class="line"><div class="bub tail"><span class="typing-dots"><i></i><i></i><i></i></span></div></div></div></div>';
+        log.innerHTML = html;
+        loadPics(log);
+        if (wasBottom) toBottom(); else log.scrollTop = log.scrollHeight - fromBottom;
+        renderTop();
+    }
+    function renderTop() {
+        $('#top-av').outerHTML = avatarHTML().replace('class="av ', 'id="top-av" class="av ');
+        $('#top-name').textContent = aiName();
+        $('#top-status').textContent = S.running ? '입력 중…' : (S.conf.ai_status || S.conf.ai_full || '');
+        loadPics($('#who'));
+    }
+    function adopt(data) {
+        if (!data) return;
+        data.chat = data.chat || []; data.letters = data.letters || {}; data.memory = data.memory || { summary: '', upto: '' };
+        // 아직 저장 중인 내 말풍선은 남겨 둠
+        var ids = {}; data.chat.forEach(function (r) { ids[r.id] = 1; });
+        (S.chat.chat || []).forEach(function (r) { if (r._pending && !ids[r.id]) data.chat.push(r); });
+        data.chat.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; });
+        S.chat = data;
+    }
+
+    // ---------------------------------------------------------------- 보내기
+    async function send(text, img) {
+        var m = { id: uid('m'), from: 'me', text: text, at: stamp() };
+        if (img) { m.img = img.path; m.land = img.land; }
+        var oocOnly = !img && !stripOOC(text);
+        m._pending = true;
+        S.chat.chat.push(m);
+        renderChat(true);
+        var job = Core.modifyJSON(CHAT, EMPTY(), function (d) {
+            d.chat = d.chat || [];
+            var clean = Object.assign({}, m); delete clean._pending;
+            if (!d.chat.some(function (x) { return x.id === m.id; })) d.chat.push(clean);
+        }, '메시지').then(function (d) {
+            delete m._pending; adopt(d); renderChat();
+            if (oocOnly) toast('다음 답부터 반영돼요');
+        }).catch(function (e) {
+            S.chat.chat = S.chat.chat.filter(function (x) { return x.id !== m.id; });
+            renderChat();
+            if (text) { var ta = $('#input'); ta.value = text + (ta.value ? '\n' + ta.value : ''); autoGrow(ta); }
+            toast('저장 못 했어요: ' + errText(e), 3500);
+            throw e;
+        });
+        S.saving.push(job);
+        job.catch(function () {}).then(function () { S.saving = S.saving.filter(function (j) { return j !== job; }); });
+        if (!oocOnly) schedule();
+    }
+    function schedule() { clearTimeout(S.timer); S.timer = setTimeout(kick, 4000); }
+    async function kick() {
+        if (S.running) { S.again = true; return; }
+        S.running = true; renderChat();
+        var mine = (S.chat.chat || []).filter(function (r) { return r.from === 'me' && r.at > (S.chat.answered_upto || ''); });
+        try {
+            await Promise.all(S.saving.map(function (j) { return j.catch(function () {}); }));
+            var old = S.chat.updated_at;
+            var res = await Core.runAI('chat');
+            if (res === 'success') {
+                adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old));
+                mine.forEach(function (r) { delete S.failed[r.id]; });
+            } else {
+                mine.forEach(function (r) { S.failed[r.id] = 1; });
+                toast('답장을 못 받았어요. GitHub → Actions → ai 기록을 확인해 주세요', 4500);
+            }
+        } catch (e) {
+            mine.forEach(function (r) { S.failed[r.id] = 1; });
+            toast(errText(e), 3500);
+        }
+        S.running = false; renderChat(); clearNotices();
+        if (S.again) { S.again = false; kick(); }
+    }
+
+    async function reloadChat(quiet) {
+        try {
+            var r = await Core.readJSON(CHAT, EMPTY());
+            adopt(r.data); renderChat(); if (S.tab === 'letter') renderLetters();
+            clearNotices();
+        } catch (e) { if (!quiet) toast(errText(e), 3000); }
+    }
+
+    // ---------------------------------------------------------------- 말풍선 메뉴 (하트 · 수정 · 복사 · 삭제)
+    function findRow(id) { return (S.chat.chat || []).filter(function (r) { return r.id === id; })[0]; }
+    function patchRow(id, fn, msg) {
+        var r = findRow(id); if (r) fn(r); renderChat();
+        return Core.modifyJSON(CHAT, EMPTY(), function (d) {
+            var x = (d.chat || []).filter(function (y) { return y.id === id; })[0]; if (x) fn(x);
+        }, msg).then(function (d) { adopt(d); renderChat(); }).catch(function (e) { toast(errText(e)); reloadChat(true); });
+    }
+    function bubbleMenu(el) {
+        var r = findRow(el.dataset.id); if (!r || r._pending) return;
+        sheet(stripOOC(r.text) || (r.img ? '사진' : 'OOC'), [
+            { label: r.fav ? '♡ 하트 빼기' : '♥ 하트', fn: function () { patchRow(r.id, function (x) { if (x.fav) delete x.fav; else x.fav = true; }, '하트'); } },
+            { label: '✎ 수정', fn: async function () {
+                var t = await editBox('말풍선 고치기', r.text || ''); if (t == null) return;
+                patchRow(r.id, function (x) { x.text = t; }, '수정');
+            } },
+            { label: '⎘ 복사', fn: function () { copy(r.from === 'me' ? stripOOC(r.text) || r.text : r.text); } },
+            { label: '✕ 삭제', fn: async function () {
+                if (!(await confirmBox('이 말풍선을 지울까요?', '삭제'))) return;
+                S.chat.chat = S.chat.chat.filter(function (x) { return x.id !== r.id; }); renderChat();
+                Core.modifyJSON(CHAT, EMPTY(), function (d) { d.chat = (d.chat || []).filter(function (x) { return x.id !== r.id; }); }, '삭제')
+                    .then(function (d) { adopt(d); renderChat(); }).catch(function (e) { toast(errText(e)); reloadChat(true); });
+            } }
+        ]);
+    }
+
+    // ---------------------------------------------------------------- 검색 · 하트 모아 보기 · 보관함 (겹쳐 뜨는 화면)
+    function overlay(title, bodyHTML, search) {
+        var o = $('#overlay');
+        o.innerHTML = '<header class="bar"><button type="button" class="ibtn back" data-close>‹</button><h1 class="title"><span data-deco>' +
+            esc(document.querySelector('[data-deco]').textContent) + '</span> ' + esc(title) + '</h1><span class="ibtn ghost"></span></header>' +
+            (search ? '<div class="ov-search"><input type="search" placeholder="찾을 글자" enterkeyhint="search"></div>' : '') + '<div class="list">' + bodyHTML + '</div>';
+        o.classList.remove('hidden');
+        $('[data-close]', o).onclick = closeOverlay;
+        return o;
+    }
+    function closeOverlay() { var o = $('#overlay'); o.classList.add('hidden'); o.innerHTML = ''; }
+    function jumpTo(id) {
+        closeOverlay(); go('chat');
+        var rows = S.chat.chat, idx = rows.findIndex(function (r) { return r.id === id; });
+        if (idx < 0) return;
+        S.shown = Math.max(S.shown, rows.length - idx + 20);
+        renderChat();
+        var el = $('.bub[data-id="' + CSS.escape(id) + '"]', log);
+        if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(function () { el.classList.remove('flash'); }, 3000); }
+    }
+    function hitHTML(r, q) {
+        var t = r.from === 'me' ? stripOOC(r.text) : String(r.text || '');
+        var h = esc(t || (r.img ? '(사진)' : '(OOC)'));
+        if (q) h = h.split(esc(q)).join('<mark>' + esc(q) + '</mark>');
+        return '<button type="button" class="hit" data-jump="' + esc(r.id) + '"><small>' + (r.from === 'ai' ? esc(aiName()) : '나') + ' · ' +
+            dayLabel(r.at) + ' ' + timeLabel(r.at) + '</small>' + h + '</button>';
+    }
+    function openSearch() {
+        var o = overlay('검색', '<div class="empty">글자를 넣어 찾아보세요</div>', true);
+        var inp = $('input', o), list = $('.list', o);
+        list.onclick = function (e) { var b = e.target.closest('[data-jump]'); if (b) jumpTo(b.dataset.jump); };
+        inp.oninput = function () {
+            var q = inp.value.trim();
+            if (!q) { list.innerHTML = '<div class="empty">글자를 넣어 찾아보세요</div>'; return; }
+            var hits = S.chat.chat.filter(function (r) { return (r.from === 'me' ? stripOOC(r.text) : String(r.text || '')).toLowerCase().indexOf(q.toLowerCase()) >= 0; }).reverse();
+            list.innerHTML = hits.length ? hits.slice(0, 200).map(function (r) { return hitHTML(r, q); }).join('') : '<div class="empty">찾는 말이 없어요</div>';
+        };
+        setTimeout(function () { inp.focus(); }, 60);
+    }
+    function openFavs() {
+        var favs = S.chat.chat.filter(function (r) { return r.fav; }).reverse();
+        var o = overlay('하트 모아 보기', favs.length ? favs.map(function (r) { return hitHTML(r); }).join('') : '<div class="empty">♡ 말풍선을 꾹 눌러 하트를 달아 보세요</div>');
+        $('.list', o).onclick = function (e) { var b = e.target.closest('[data-jump]'); if (b) jumpTo(b.dataset.jump); };
+    }
+
+    // ---------------------------------------------------------------- 탭
+    function go(tab) {
+        S.tab = tab;
+        ['chat', 'letter', 'settings'].forEach(function (t) {
+            $('#tab-' + t).classList.toggle('hidden', t !== tab);
+            $('#tabs [data-tab="' + t + '"]').classList.toggle('on', t === tab);
+        });
+        if (history.replaceState) history.replaceState(null, '', '#' + tab);
+        if (tab === 'letter') renderLetters();
+        if (tab === 'settings') renderSettings();
+        if (tab === 'chat') { renderChat(true); }
+        updateSavebar();
+    }
+
+    // ---------------------------------------------------------------- 편지
+    function letterList() { return Object.keys(S.chat.letters || {}).sort().reverse(); }
+    function renderLetters() {
+        var box = $('#letters'), view = $('#letter-view');
+        if (S.letterOpen) { box.classList.add('hidden'); view.classList.remove('hidden'); $('#letter-back').classList.remove('hidden'); renderLetter(); return; }
+        box.classList.remove('hidden'); view.classList.add('hidden'); $('#letter-back').classList.add('hidden');
+        $('#letter-title').textContent = '편지함';
+        var today = letterDay(), have = (S.chat.letters || {})[today], html = '';
+        if (S.letterBusy[today] === 'writing') html += '<div class="wait letter-new">' + Theme.sprite('heart', 'var(--accent)', 2) + ' 편지 쓰는 중… (1~2분)</div>';
+        else if (!have) html += '<button type="button" class="btn main wide letter-new" id="btn-letter">💌 오늘 편지 받기</button>';
+        var keys = letterList();
+        if (!keys.length) html += '<div class="empty">아직 받은 편지가 없어요</div>';
+        keys.forEach(function (k) {
+            var lt = S.chat.letters[k], n = (lt.replies || []).length;
+            html += '<button type="button" class="letter-item" data-letter="' + esc(k) + '"><span class="ld"><span>' + dayLabel(k) + '</span><span>' +
+                (n ? '답장 ' + n : '') + (k === today ? ' ♡ 오늘' : '') + '</span></span><span class="lp">' + esc(lt.body) + '</span></button>';
+        });
+        html += '<div class="foot">♡ since 2026 · kyohei &amp; sei ♡</div>';
+        box.innerHTML = html;
+    }
+    function renderLetter() {
+        var day = S.letterOpen, lt = (S.chat.letters || {})[day], view = $('#letter-view');
+        if (!lt) { S.letterOpen = null; renderLetters(); return; }
+        $('#letter-title').textContent = day.slice(5).replace('-', '/') + ' 편지';
+        var reps = lt.replies || [], aiReps = reps.filter(function (r) { return r.from === 'ai'; }).length;
+        var html = '<div class="paper" data-paper="' + esc(day) + '"><div class="pd">' + dayLabel(day) + '</div>' + fmt(lt.body) +
+            '<div class="ps">— ' + esc(aiName()) + '</div></div><div class="thread">' +
+            rowsHTML(reps.map(function (r) { return Object.assign({}, r, { at: r.at || stamp() }); }), { noDays: true, noRead: true }) + '</div>';
+        if (S.letterBusy[day] === 'reply') html += '<div class="wait">' + Theme.sprite('heart', 'var(--accent)', 2) + ' 답글 쓰는 중…</div>';
+        else if (S.letterBusy[day] === 'writing') html += '<div class="wait">편지 다시 쓰는 중…</div>';
+        else if (aiReps >= +conf('max_letter_replies')) html += '<div class="thread-end">이 편지의 답글은 여기까지예요 ♡</div>';
+        else if (reps.length && reps[reps.length - 1].from === 'me') html += '<div class="btns"><button type="button" class="btn small" id="btn-reask">↻ 답글 다시 요청</button></div>';
+        else html += '<div class="reply-box"><textarea class="in" id="reply-in" rows="2" placeholder="답장 쓰기"></textarea><button type="button" class="btn main" id="btn-reply">보내기</button></div>';
+        view.innerHTML = html;
+        loadPics(view);
+        var ta = $('#reply-in'); if (ta) ta.addEventListener('input', function () { autoGrow(ta); });
+    }
+    async function askLetter(day, force) {
+        S.letterBusy[day] = 'writing'; renderLetters();
+        var old = S.chat.updated_at;
+        try {
+            var res = await Core.runAI('letter', force ? { date: day, force: 'true' } : { date: day });
+            if (res === 'success') adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old));
+            else toast('편지를 못 받았어요. GitHub → Actions → ai 기록을 확인해 주세요', 4500);
+        } catch (e) { toast(errText(e), 3500); }
+        delete S.letterBusy[day]; renderLetters(); clearNotices();
+    }
+    async function askReply(day) {
+        S.letterBusy[day] = 'reply'; renderLetters();
+        var old = S.chat.updated_at;
+        try {
+            var res = await Core.runAI('reply', { date: day });
+            if (res === 'success') adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old));
+            else toast('답글을 못 받았어요. GitHub → Actions → ai 기록을 확인해 주세요', 4500);
+        } catch (e) { toast(errText(e), 3500); }
+        delete S.letterBusy[day]; renderLetters(); clearNotices();
+    }
+    async function sendReply(day) {
+        var ta = $('#reply-in'), text = ta.value.trim(); if (!text) return;
+        var item = { id: uid('r'), from: 'me', text: text, at: stamp() };
+        $('#btn-reply').disabled = true;
+        try {
+            var d = await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+                var lt = (d.letters || {})[day]; if (!lt) throw new Error('편지가 없어요');
+                lt.replies = lt.replies || []; if (!lt.replies.some(function (x) { return x.id === item.id; })) lt.replies.push(item);
+            }, '편지 답장');
+            adopt(d);
+        } catch (e) { toast(errText(e)); renderLetter(); return; }
+        askReply(day);
+    }
+    function letterMenu(day) {
+        var lt = S.chat.letters[day]; if (!lt) return;
+        sheet(dayLabel(day) + ' 편지', [
+            { label: '↻ 다시 쓰기', fn: async function () { if (await confirmBox('이 편지를 새로 받을까요? 지금 편지와 답장은 사라져요.', '다시 쓰기')) { S.letterOpen = day; askLetter(day, true); } } },
+            { label: '⎘ 복사', fn: function () { copy(lt.body); } },
+            { label: '✕ 삭제', fn: async function () {
+                if (!(await confirmBox('이 편지를 지울까요?', '삭제'))) return;
+                try {
+                    adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) { delete (d.letters || {})[day]; }, '편지 삭제'));
+                    S.letterOpen = null; renderLetters();
+                } catch (e) { toast(errText(e)); }
+            } }
+        ]);
+    }
+
+    // ---------------------------------------------------------------- 설정
+    var PROMPTS = [
+        ['character', '캐릭터 프롬프트', '성격·관계·말투·배경 등 전부 통째로', '', true],
+        ['user', '나에 대해', '{ai}이(가) 알아야 할 내 정보 (선택)', ''],
+        ['examples', '말투 예시', '이런 식으로 말해 줬으면 하는 예시 (선택)', ''],
+        ['rules', '절대 규칙', '절대 하면 안 되는 것 (선택)', ''],
+        ['chat', '메시지 쓰는 법', '비우면 기본 문장', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'],
+        ['letter', '편지 쓰는 법', '비우면 기본 문장', '손편지. 500~900자. 오늘 나눈 이야기를 떠올리며.'],
+        ['reply', '답글 쓰는 법', '편지에 단 내 답장에 대한 답글', '짧은 추신. 2~5문장.'],
+        ['photo', '사진 규칙', '사진 보내는 척을 아예 끄려면: 사진은 보내지 마.', '아주 가끔, 상황에 어울릴 때만 말풍선 하나를 통째로 (사진: 설명) 형식으로.']
+    ];
+    var PAGES = {
+        profile: ['프로필', '👤'], theme: ['테마 (着せかえ)', '🎀'], notify: ['알림', '🔔'], prompt: ['프롬프트', '📝'],
+        ai: ['AI', '✨'], memory: ['기억', '🧠'], archive: ['보관함', '📦'], device: ['이 기기', '📱']
+    };
+    function dirtyKeys() {
+        var keys = [];
+        (function walk(a, b, pre) {
+            var ks = {}; Object.keys(a || {}).concat(Object.keys(b || {})).forEach(function (k) { ks[k] = 1; });
+            Object.keys(ks).forEach(function (k) {
+                var x = (a || {})[k], y = (b || {})[k], p = pre + k;
+                if (x && y && typeof x === 'object' && typeof y === 'object' && !Array.isArray(x)) walk(x, y, p + '.');
+                else if (JSON.stringify(x == null ? '' : x) !== JSON.stringify(y == null ? '' : y)) keys.push(p);
+            });
+        })(S.draft, S.conf, '');
+        return keys;
+    }
+    function updateSavebar() { $('#savebar').classList.toggle('hidden', !(S.tab === 'settings' && dirtyKeys().length)); }
+    async function saveConf() {
+        var keys = dirtyKeys(); if (!keys.length) return;
+        var btn = $('#btn-save'); btn.disabled = true;
+        try {
+            var d = await Core.modifyJSON(CONF, {}, function (d) { keys.forEach(function (k) { setp(d, k, clone(getp(S.draft, k))); }); }, '설정');
+            S.conf = d; S.draft = clone(d); toast('저장했어요 ♡');
+            renderTop(); renderSettings();
+        } catch (e) { toast('저장 못 했어요: ' + errText(e), 3500); }
+        btn.disabled = false; updateSavebar();
+    }
+
+    function field(k, label, opts) {
+        opts = opts || {};
+        var v = getp(S.draft, k), id = 'f-' + k.replace(/\./g, '-');
+        if (opts.type === 'lines') v = (v || []).join('\n');
+        if (opts.type === 'bool') return '<label class="switch"><span>' + esc(label) + (opts.hint ? '<br><small class="hint">' + esc(opts.hint) + '</small>' : '') + '</span><input type="checkbox" data-k="' + k + '" data-type="bool"' + (v ? ' checked' : '') + '></label>';
+        var input;
+        if (opts.type === 'select') input = '<select id="' + id + '" data-k="' + k + '">' + opts.options.map(function (o) { return '<option value="' + o[0] + '"' + (String(v || opts.def) === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>';
+        else if (opts.type === 'text' || opts.type === 'lines') input = '<textarea class="in ' + (opts.big ? 'big' : '') + '" id="' + id + '" data-k="' + k + '" data-type="' + (opts.type || '') + '" placeholder="' + esc(opts.ph || '') + '">' + esc(v || '') + '</textarea>' + (opts.count ? '<div class="count" data-count="' + k + '">' + String(v || '').length + '자</div>' : '');
+        else input = '<input id="' + id + '" type="' + (opts.type === 'number' ? 'number' : 'text') + '" data-k="' + k + '" data-type="' + (opts.type || '') + '" value="' + esc(v == null ? '' : v) + '" placeholder="' + esc(opts.ph || '') + '"' + (opts.step ? ' step="' + opts.step + '" inputmode="decimal"' : opts.type === 'number' ? ' inputmode="numeric"' : '') + '>';
+        return '<label class="f" for="' + id + '"><span>' + esc(label) + '</span>' + (opts.hint ? '<div class="hint">' + opts.hint + '</div>' : '') + input + '</label>';
+    }
+    function bindFields(root) {
+        $$('[data-k]', root).forEach(function (el) {
+            var ev = el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input';
+            if (el.tagName === 'TEXTAREA') autoGrow(el);
+            el.addEventListener(ev, function () {
+                var t = el.dataset.type, v;
+                if (t === 'bool') v = el.checked;
+                else if (t === 'lines') v = el.value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+                else if (t === 'number') v = el.value === '' ? '' : +el.value;
+                else v = el.value;
+                setp(S.draft, el.dataset.k, v);
+                if (el.tagName === 'TEXTAREA') autoGrow(el);
+                var c = $('[data-count="' + el.dataset.k + '"]', root); if (c) c.textContent = el.value.length + '자';
+                updateSavebar();
+            });
+        });
+    }
+
+    function renderSettings() {
+        var box = $('#settings'), page = S.setPage;
+        $('#set-back').classList.toggle('hidden', !page);
+        $('#set-title').textContent = page ? PAGES[page][0] : '설정';
+        box.scrollTop = 0;
+        if (!page) {
+            box.innerHTML = '<div class="profile-card">' + avatarHTML('big') + '<div class="pc-name">' + esc(aiName()) + '</div><div class="pc-full">' + esc(S.conf.ai_full || '') +
+                '</div>' + (S.conf.ai_status ? '<div class="pc-status">' + esc(S.conf.ai_status) + '</div>' : '') + '</div>' +
+                '<div class="menu">' + Object.keys(PAGES).map(function (k) {
+                    return '<button type="button" data-page="' + k + '"><span class="mi">' + PAGES[k][1] + '</span><span class="ml">' + esc(PAGES[k][0]) + '</span><span class="mc">›</span></button>';
+                }).join('') + '</div><div class="foot">☆ ' + esc(Core.repo()) + ' ☆</div>';
+            loadPics(box);
+            return;
+        }
+        var fn = { profile: pageProfile, theme: pageTheme, notify: pageNotify, prompt: pagePrompt, ai: pageAI, memory: pageMemory, archive: pageArchive, device: pageDevice }[page];
+        var ret = fn(box);
+        loadPics(box);
+        return ret;
+    }
+
+    function pageProfile(box) {
+        box.innerHTML = '<div class="profile-card">' + avatarHTML('big') + '<div class="btns" style="justify-content:center">' +
+            '<button type="button" class="btn small" id="btn-av">프사 바꾸기</button>' + (S.draft.ai_photo ? '<button type="button" class="btn small" id="btn-av-del">프사 지우기</button>' : '') +
+            '<input type="file" id="file-av" accept="image/*" hidden></div></div>' +
+            '<div class="box"><span class="box-t">profile</span>' +
+            field('ai_name', '이름 (화면·대화에 쓰는 이름)', { ph: '쿄헤이' }) +
+            field('ai_full', '전체 이름 (프로필에 작게)', { ph: '사쿠라바 쿄헤이 · 桜庭 恭平' }) +
+            field('ai_status', '상태 메시지', { ph: '예) 오늘도 연습 끝 ⚾' }) +
+            field('user_name', '나를 부르는 이름', { ph: '세이' }) +
+            field('timezone', '시간대', { ph: 'Asia/Seoul', hint: '이 기기의 시간대와 같아야 해요' }) + '</div>';
+        bindFields(box);
+        if (S.draft.ai_photo && S.draft.ai_photo !== S.conf.ai_photo) $('.profile-card .av', box).innerHTML = '<img alt="" data-src="' + esc(S.draft.ai_photo) + '">';
+        $('#btn-av').onclick = function () { $('#file-av').click(); };
+        $('#file-av').onchange = async function (e) {
+            var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+            toast('올리는 중…', 6000);
+            try { var r = await Core.uploadImage(f, 'profile'); picURL[r.path] = r.url; S.draft.ai_photo = r.path; renderSettings(); updateSavebar(); toast('아래 저장을 눌러 주세요'); }
+            catch (err) { toast(errText(err)); }
+        };
+        var del = $('#btn-av-del'); if (del) del.onclick = function () { S.draft.ai_photo = ''; renderSettings(); updateSavebar(); };
+    }
+
+    function pagePrompt(box) {
+        box.innerHTML = '<div class="hint">칸 어디서든 <code>{ai}</code> <code>{user}</code>라고 쓰면 이름으로 바뀌어요. <code>{user}이(가)</code>처럼 쓰면 조사도 받침에 맞게 바뀌어요.</div>' +
+            PROMPTS.map(function (p) {
+                return '<div class="box"><span class="box-t">' + esc(p[1]) + '</span>' + field('prompt.' + p[0], '', { type: 'text', big: p[4], count: true, ph: p[3], hint: esc(p[2]) }) + '</div>';
+            }).join('');
+        bindFields(box);
+    }
+
+    function pageAI(box) {
+        var think = [['off', '끄기'], ['low', '낮음'], ['medium', '보통'], ['high', '높음']];
+        box.innerHTML = '<div class="box"><span class="box-t">연결</span>' +
+            field('provider', '어디로 AI를 부를까요?', { type: 'select', def: 'both', options: [['vertex', 'Vertex AI (익스프레스 모드 키)'], ['aistudio', 'Google AI Studio (Gemini API 키)'], ['both', '둘 다 — Vertex 먼저, 막히면 AI Studio']],
+                hint: 'Vertex 키는 Secret <code>VERTEX_API_KEY</code>, AI Studio 키는 <code>GEMINI_API_KEY</code>에 넣어요. 키는 사이트에 절대 저장되지 않아요.' }) + '</div>' +
+            '<div class="box"><span class="box-t">모델</span><div class="hint">한 줄에 하나, 위에서부터 시도해요. 이름이 틀리거나 한도가 차면 다음 줄로. AI Studio 모델 목록(또는 Vertex Model Garden)에서 이름을 복사해 넣으세요.</div>' +
+            field('models.main', '편지용', { type: 'lines', ph: '예) 편지에 쓸 큰 모델 이름' }) +
+            field('models.light', '메시지·답글·기억용', { type: 'lines', ph: '예) 메시지에 쓸 빠른 모델 이름' }) + '</div>' +
+            '<div class="box"><span class="box-t">생각 단계</span><div class="hint">높을수록 깊지만 느리고 무료 한도를 빨리 써요.</div>' +
+            field('think.chat', '메시지', { type: 'select', def: 'high', options: think }) + field('think.letter', '편지', { type: 'select', def: 'high', options: think }) + '</div>' +
+            '<div class="box"><span class="box-t">답장</span>' +
+            field('temperature', '창의성 (0~2)', { type: 'number', step: '0.05', ph: '0.95' }) +
+            field('max_bubbles', '말풍선 최대 개수 (1~8)', { type: 'number', ph: '4' }) +
+            field('one_sentence', '말풍선 하나에 한 문장씩', { type: 'bool' }) +
+            field('max_chat_replies_per_day', '하루 답장 한도', { type: 'number', ph: '60' }) +
+            field('max_letter_replies', '편지 하나에 답글 한도', { type: 'number', ph: '5' }) + '</div>' +
+            '<div class="box"><span class="box-t">기억 · 읽을 대화</span>' +
+            field('memory_every', '기억 정리 주기 (메시지 N개마다)', { type: 'number', ph: '40' }) +
+            field('memory_chars', '기억 길이 (자)', { type: 'number', ph: '600' }) +
+            field('history', '읽을 대화: 최근 N개', { type: 'number', ph: '30' }) +
+            field('history_days', '읽을 대화: 최근 N일', { type: 'number', step: '0.5', ph: '3' }) + '</div>';
+        bindFields(box);
+    }
+
+    function pageMemory(box) {
+        var m = S.chat.memory || {}, upto = m.upto || '';
+        var since = (S.chat.chat || []).filter(function (r) { return r.at > upto && (r.from === 'ai' || stripOOC(r.text) || r.img); }).length;
+        var left = Math.max(0, +conf('memory_every') - since);
+        var logs = (S.chat.memory_log || []).slice().reverse();
+        box.innerHTML = '<div class="box"><span class="box-t">지금 기억</span><div class="hint">' + esc(aiName()) + '이(가) 대화할 때 참고하는 기억이에요. 직접 고쳐도 돼요. 다음 정리까지 메시지 ' + left + '개.' +
+            (m.at ? '<br>마지막 정리: ' + dayLabel(m.at) + ' ' + timeLabel(m.at) + (m.edited ? ' · 직접 고침' : '') : '') + '</div>' +
+            '<textarea class="in big" id="mem-in" placeholder="(아직 없음)">' + esc(m.summary || '') + '</textarea>' +
+            '<div class="btns"><button type="button" class="btn main" id="btn-mem-save">기억 저장</button><button type="button" class="btn" id="btn-mem-run">' +
+            (S.memBusy ? '정리 중…' : '지금 다시 정리') + '</button></div></div>' +
+            '<div class="box memlog"><span class="box-t">지난 기억</span>' + (logs.length ? logs.map(function (x) {
+                return '<details><summary>' + (x.at ? dayLabel(x.at) + ' ' + timeLabel(x.at) : '예전 기억') + '</summary><pre>' + esc(x.summary) + '</pre></details>';
+            }).join('') : '<div class="hint">아직 없어요</div>') + '</div>';
+        var ta = $('#mem-in'); autoGrow(ta); ta.oninput = function () { autoGrow(ta); };
+        $('#btn-mem-save').onclick = async function () {
+            var v = ta.value;
+            try {
+                adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) { d.memory = Object.assign({}, d.memory || {}, { summary: v, edited: true }); }, '기억 수정'));
+                toast('기억을 저장했어요');
+            } catch (e) { toast(errText(e)); }
+        };
+        $('#btn-mem-run').onclick = async function () {
+            if (S.memBusy) return;
+            S.memBusy = true; renderSettings();
+            var old = S.chat.updated_at;
+            try {
+                var res = await Core.runAI('memory');
+                if (res === 'success') { adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old)); toast('기억을 다시 정리했어요'); }
+                else toast('정리를 못 했어요. Actions 기록을 확인해 주세요', 4000);
+            } catch (e) { toast(errText(e)); }
+            S.memBusy = false; if (S.setPage === 'memory') renderSettings();
+        };
+    }
+
+    async function pageArchive(box) {
+        box.innerHTML = '<div class="wait">불러오는 중…</div>';
+        var files = [];
+        try { files = (await Core.api('/contents/data/archive?ref=main')) || []; }
+        catch (e) { if (e.status !== 404) { box.innerHTML = '<div class="empty">' + esc(errText(e)) + '</div>'; return; } }
+        var months = files.map(function (f) { return f.name; }).filter(function (n) { return /^chat-\d{4}-\d{2}\.json$/.test(n); }).sort().reverse();
+        box.innerHTML = '<div class="hint">지난달까지의 대화가 달마다 보관돼요 (읽기 전용).</div>' + (months.length ? '<div class="menu">' + months.map(function (n) {
+            var ym = n.slice(5, 12);
+            return '<button type="button" data-month="' + esc(n) + '"><span class="mi">📒</span><span class="ml">' + ym.slice(0, 4) + '년 ' + (+ym.slice(5)) + '월</span><span class="mc">›</span></button>';
+        }).join('') + '</div>' : '<div class="empty">아직 보관된 달이 없어요</div>');
+        box.onclick = async function (e) {
+            var b = e.target.closest('[data-month]'); if (!b) return;
+            try {
+                var r = await Core.readJSON('data/archive/' + b.dataset.month, { chat: [] });
+                var o = overlay(b.dataset.month.slice(5, 12) + ' 보관함', '<div class="log" style="padding:0">' + rowsHTML(r.data.chat || [], { noRead: true }) + '</div>');
+                loadPics(o);
+            } catch (err) { toast(errText(err)); }
+        };
+    }
+
+    function pageDevice(box) {
+        var key = Core.keyText();
+        box.innerHTML = '<div class="box"><span class="box-t">저장소</span><div>' + esc(Core.repo()) + '</div>' +
+            '<div class="btns"><a class="btn small" href="https://github.com/' + esc(Core.repo()) + '/actions" target="_blank" rel="noopener">Actions 기록 열기</a>' +
+            '<button type="button" class="btn small" id="btn-refresh">앱 새로 고침</button></div></div>' +
+            '<div class="box"><span class="box-t">GitHub 토큰</span><div class="hint">이 기기에만 저장돼요. 만료되면 새로 만들어 여기 넣어 주세요.</div>' +
+            '<input type="password" id="tok-in" placeholder="github_pat_…" autocomplete="off"><div class="btns"><button type="button" class="btn main" id="btn-tok">토큰 바꾸기</button><button type="button" class="btn danger" id="btn-tok-del">토큰 지우기</button></div></div>' +
+            '<div class="box"><span class="box-t">열쇠 (VAULT_KEY)</span><div class="hint">모든 대화를 여는 열쇠예요. 잃어버리면 대화를 못 열어요. 메모장에 따로 보관하세요.</div>' +
+            '<div class="keybox masked" id="key-show">' + esc(key || '(없음)') + '</div><div class="btns"><button type="button" class="btn small" id="btn-key-copy">복사</button></div>' +
+            '<input type="password" id="key-in" placeholder="다른 열쇠로 바꾸기 (붙여넣기)" autocomplete="off" style="margin-top:12px"><div class="btns"><button type="button" class="btn" id="btn-key">열쇠 바꾸기</button></div></div>';
+        $('#btn-refresh').onclick = function () { location.reload(); };
+        $('#key-show').onclick = function () { this.classList.toggle('masked'); };
+        $('#btn-key-copy').onclick = function () { copy(key); };
+        $('#btn-tok').onclick = async function () {
+            var v = $('#tok-in').value.trim(); if (!v) return;
+            var old = Core.token(); Core.token(v);
+            try { await Core.api(''); toast('토큰을 바꿨어요'); $('#tok-in').value = ''; reloadAll(); }
+            catch (e) { Core.token(old); toast('이 토큰으로 저장소를 못 열어요: ' + errText(e), 3500); }
+        };
+        $('#btn-tok-del').onclick = async function () { if (await confirmBox('이 기기에서 토큰을 지울까요?', '지우기')) { Core.token(''); location.reload(); } };
+        $('#btn-key').onclick = async function () {
+            var v = $('#key-in').value.trim(); if (!v) return;
+            var old = Core.keyText(); Core.keyText(v);
+            try { await Core.readJSON(CONF, {}); toast('열쇠를 바꿨어요'); reloadAll(); renderSettings(); }
+            catch (e) { Core.keyText(old); toast(errText(e)); }
+        };
+    }
+
+    // ---------------------------------------------------------------- 설정 → 테마
+    var editing = null;      // 꾸미는 중인 테마 (저장 전)
+    function themeCard(t, on) {
+        return '<button type="button" class="tcard' + (on ? ' on' : '') + '" data-theme="' + esc(t.id) + '" style="' + esc(Theme.previewStyle(t)) + '">' +
+            (t.dark ? '<span class="badge">다크</span>' : '') + '<span class="tp"><i class="a">안녕 ' + esc(t.deco || '♡') + '</i><i class="m">응!</i></span>' +
+            '<span class="tn"><span>' + esc(t.name) + '</span><span>' + (on ? '✓' : '') + '</span></span></button>';
+    }
+    async function saveTheme(mutate, msg) {
+        try {
+            var d = await Core.modifyJSON(THEME, { use: 'candy', dark: 'night', mine: [], emoji: [] }, mutate, msg || '테마');
+            S.theme = Object.assign({ use: 'candy', dark: 'night', mine: [], emoji: [] }, d);
+            cacheTheme(); applyTheme(); loadEmoji();
+            return true;
+        } catch (e) { toast('저장 못 했어요: ' + errText(e)); return false; }
+    }
+    function pageTheme(box) {
+        if (editing) return themeEditor(box);
+        var cur = S.theme.use;
+        box.innerHTML = '<div class="hint">LINE 着せかえ처럼 테마를 통째로 갈아입혀요. 누르면 바로 바뀌어요.</div>' +
+            '<div class="tgrid">' + allThemes().map(function (t) { return themeCard(t, t.id === cur); }).join('') + '</div>' +
+            '<div class="btns"><button type="button" class="btn main" id="btn-t-edit">🎀 지금 테마 꾸미기</button></div>' +
+            '<div class="box"><span class="box-t">다크 모드</span><label class="f"><span>기기가 다크 모드일 때</span><select id="t-dark"><option value="same">지금 테마 그대로</option>' +
+            allThemes().map(function (t) { return '<option value="' + esc(t.id) + '"' + (S.theme.dark === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select></label></div>' +
+            '<div class="box"><span class="box-t">GIF 이모지</span><div class="hint">메시지에 <code>:이름:</code>이라고 쓰면 그림으로 보여요 (예: <code>:하트:</code>). 쿄헤이도 같은 이름을 쓰면 그림이 돼요.</div>' +
+            '<div class="emojis">' + (S.theme.emoji || []).map(function (em, i) {
+                return '<span class="emoji-item">' + (emojiURL[em.name] ? '<img alt="" src="' + emojiURL[em.name] + '">' : '') + ':' + esc(em.name) + ': <button type="button" data-emdel="' + i + '" aria-label="지우기">✕</button></span>';
+            }).join('') + '</div><div class="f-row" style="margin-top:12px"><input type="text" id="em-name" placeholder="이름 (예: 하트)"><button type="button" class="btn" id="btn-em">그림 고르기</button></div>' +
+            '<input type="file" id="file-em" accept="image/*" hidden></div>';
+        $('#t-dark').value = S.theme.dark || 'same';
+        box.onclick = async function (e) {
+            var c = e.target.closest('[data-theme]');
+            if (c) { var id = c.dataset.theme; S.theme.use = id; applyTheme(); renderSettings(); saveTheme(function (d) { d.use = id; }); return; }
+            var del = e.target.closest('[data-emdel]');
+            if (del) { var em = S.theme.emoji[+del.dataset.emdel]; if (em && await confirmBox(':' + em.name + ': 이모지를 지울까요?', '지우기')) { await saveTheme(function (d) { d.emoji = (d.emoji || []).filter(function (x) { return x.name !== em.name; }); }); renderSettings(); } }
+        };
+        $('#t-dark').onchange = function () { var v = this.value; S.theme.dark = v; applyTheme(); saveTheme(function (d) { d.dark = v; }); };
+        $('#btn-t-edit').onclick = function () {
+            var t = clone(findTheme(S.theme.use) || Theme.PRESETS[0]);
+            if (!(S.theme.mine || []).some(function (m) { return m.id === t.id; })) { t.base = t.id; t.id = uid('t'); t.name = t.name + ' (내 꾸밈)'; t.iconImg = {}; }
+            editing = t; renderSettings();
+        };
+        $('#btn-em').onclick = function () {
+            var n = $('#em-name').value.trim().replace(/:/g, '');
+            if (!/^[0-9A-Za-z_가-힣ㄱ-ㅎ-]{1,20}$/.test(n)) { toast('이름은 한글·영어·숫자로 20자까지'); return; }
+            $('#file-em').click();
+        };
+        $('#file-em').onchange = async function (e) {
+            var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+            var n = $('#em-name').value.trim().replace(/:/g, '');
+            toast('올리는 중…', 8000);
+            try {
+                var a = await uploadAsset(f, 'emoji');
+                await saveTheme(function (d) { d.emoji = (d.emoji || []).filter(function (x) { return x.name !== n; }); d.emoji.push({ name: n, path: a.path, mime: a.mime }); }, '이모지');
+                delete emojiURL[n]; loadEmoji(); toast('이모지를 넣었어요 :' + n + ':'); renderSettings();
+            } catch (err) { toast(errText(err), 3000); }
+        };
+    }
+    function themeEditor(box) {
+        var t = editing, c = t.c;
+        var COLORS = [['bg', '배경'], ['p1', '무늬 1'], ['p2', '무늬 2'], ['p3', '무늬 3'], ['bar', '위 막대'], ['tab', '아래 탭'], ['panel', '카드'], ['line', '테두리'],
+            ['text', '글자'], ['sub', '흐린 글자'], ['accent', '포인트'], ['accentText', '포인트 글자'], ['me', '내 말풍선'], ['meText', '내 글자'], ['meLine', '내 테두리'],
+            ['ai', '쿄헤이 말풍선'], ['aiText', '쿄헤이 글자'], ['aiLine', '쿄헤이 테두리'], ['shadow', '그림자']];
+        var chips = function (key, map) {
+            return '<div class="chips" data-chips="' + key + '">' + Object.keys(map).map(function (k) { return '<button type="button" data-v="' + k + '" class="' + (t[key] === k ? 'on' : '') + '">' + esc(map[k]) + '</button>'; }).join('') + '</div>';
+        };
+        var fonts = {}; Object.keys(Theme.FONTS).forEach(function (k) { fonts[k] = Theme.FONTS[k].name; });
+        var iconRow = function (tab, label) {
+            var im = (t.iconImg || {})[tab];
+            return '<div class="iconrow"><span class="ip" data-ip="' + tab + '">' + Theme.icon(t.icons, tab) + '</span><span class="il">' + label + (im ? ' · 내 그림' : '') + '</span>' +
+                '<button type="button" class="btn small" data-icup="' + tab + '">그림</button>' + (im ? '<button type="button" class="btn small" data-icdel="' + tab + '">✕</button>' : '') + '</div>';
+        };
+        box.innerHTML = '<div class="hint">바꾸는 대로 바로 보여요. 다 꾸미면 맨 아래 <b>테마 저장</b>.</div>' +
+            '<div class="box"><span class="box-t">이름</span><input type="text" id="te-name" value="' + esc(t.name) + '"><div class="f-row" style="margin-top:10px"><span>꾸밈 글자</span><input type="text" id="te-deco" value="' + esc(t.deco || '♡') + '" style="width:70px"></div></div>' +
+            '<div class="box"><span class="box-t">글꼴</span>' + chips('font', fonts) + '<label class="f" style="margin-top:14px"><span>글자 크기 <b id="te-fs-v">' + t.fs + '</b>px</span><input type="range" id="te-fs" min="11" max="20" step="1" value="' + t.fs + '" style="width:100%"></label></div>' +
+            '<div class="box"><span class="box-t">말풍선 모양</span>' + chips('bubble', Theme.BUBBLES) + '</div>' +
+            '<div class="box"><span class="box-t">배경</span>' + chips('pattern', Theme.PATTERNS) +
+            '<div class="hint" style="margin-top:14px">내 사진을 배경으로 (움직이는 GIF도 OK · 무늬 위에 깔려요)</div><div class="btns"><button type="button" class="btn small" id="te-bg">' + (t.bgImg ? '배경 사진 바꾸기' : '배경 사진 고르기') + '</button>' +
+            (t.bgImg ? '<button type="button" class="btn small" id="te-bg-fit">' + (t.bgImg.fit === 'tile' ? '바둑판 → 꽉 차게' : '꽉 차게 → 바둑판') + '</button><button type="button" class="btn small danger" id="te-bg-del">배경 사진 빼기</button>' : '') + '</div></div>' +
+            '<div class="box"><span class="box-t">색</span><div class="cgrid">' + COLORS.map(function (x) {
+                return '<label><input type="color" data-color="' + x[0] + '" value="' + (/^#[0-9a-f]{6}$/i.test(c[x[0]]) ? c[x[0]] : '#ffffff') + '">' + x[1] + '</label>';
+            }).join('') + '</div></div>' +
+            '<div class="box"><span class="box-t">아래 탭 아이콘</span>' + chips('icons', Theme.ICONSETS) + '<div style="margin-top:14px">' +
+            iconRow('chat', '채팅') + iconRow('letter', '편지') + iconRow('settings', '설정') + '</div><div class="hint">PNG(투명 배경)나 GIF를 올리면 그 그림이 아이콘이 돼요.</div></div>' +
+            '<input type="file" id="te-file" accept="image/*" hidden>' +
+            '<div class="btns"><button type="button" class="btn" id="te-cancel">취소</button><button type="button" class="btn main" id="te-save">테마 저장</button>' +
+            ((S.theme.mine || []).some(function (m) { return m.id === t.id; }) ? '<button type="button" class="btn danger" id="te-del">이 테마 지우기</button>' : '') + '</div>';
+        var live = function () { applyTheme(t); };
+        live();
+        $('#te-name').oninput = function () { t.name = this.value; };
+        $('#te-deco').oninput = function () { t.deco = this.value; live(); };
+        $('#te-fs').oninput = function () { t.fs = +this.value; $('#te-fs-v').textContent = t.fs; live(); };
+        $$('[data-chips]', box).forEach(function (g) {
+            g.onclick = function (e) {
+                var b = e.target.closest('[data-v]'); if (!b) return;
+                t[g.dataset.chips] = b.dataset.v; $$('button', g).forEach(function (x) { x.classList.toggle('on', x === b); }); live();
+                if (g.dataset.chips === 'icons') $$('[data-ip]', box).forEach(function (ip) { ip.innerHTML = Theme.icon(t.icons, ip.dataset.ip); });
+            };
+        });
+        $$('[data-color]', box).forEach(function (inp) { inp.oninput = function () { c[inp.dataset.color] = inp.value; live(); }; });
+        var upFor = null;
+        $('#te-bg').onclick = function () { upFor = 'bg'; $('#te-file').click(); };
+        var fit = $('#te-bg-fit'); if (fit) fit.onclick = function () { t.bgImg.fit = t.bgImg.fit === 'tile' ? 'cover' : 'tile'; live(); renderSettings(); };
+        var bdel = $('#te-bg-del'); if (bdel) bdel.onclick = function () { t.bgImg = null; live(); renderSettings(); };
+        $$('[data-icup]', box).forEach(function (b) { b.onclick = function () { upFor = b.dataset.icup; $('#te-file').click(); }; });
+        $$('[data-icdel]', box).forEach(function (b) { b.onclick = function () { delete t.iconImg[b.dataset.icdel]; live(); renderSettings(); }; });
+        $('#te-file').onchange = async function (e) {
+            var f = e.target.files[0]; e.target.value = ''; if (!f || !upFor) return;
+            toast('올리는 중…', 8000);
+            try {
+                var a = await uploadAsset(f, upFor === 'bg' ? 'bg' : 'icon');
+                if (upFor === 'bg') t.bgImg = { path: a.path, mime: a.mime, fit: (t.bgImg && t.bgImg.fit) || 'cover' };
+                else { t.iconImg = t.iconImg || {}; t.iconImg[upFor] = a; }
+                toast('올렸어요. 테마 저장을 눌러야 남아요'); live(); renderSettings();
+            } catch (err) { toast(errText(err), 3000); }
+        };
+        $('#te-cancel').onclick = function () { editing = null; applyTheme(); renderSettings(); };
+        $('#te-save').onclick = async function () {
+            var keep = Theme.clean(t); keep.iconImg = t.iconImg || {};
+            if (await saveTheme(function (d) {
+                d.mine = (d.mine || []).filter(function (m) { return m.id !== keep.id; }); d.mine.push(keep); d.use = keep.id;
+            }, '테마 꾸미기')) { editing = null; toast('테마를 저장했어요 ♡'); renderSettings(); }
+        };
+        var tdel = $('#te-del'); if (tdel) tdel.onclick = async function () {
+            if (!(await confirmBox('이 테마를 지울까요?', '지우기'))) return;
+            if (await saveTheme(function (d) { d.mine = (d.mine || []).filter(function (m) { return m.id !== t.id; }); if (d.use === t.id) d.use = 'candy'; if (d.dark === t.id) d.dark = 'night'; })) { editing = null; renderSettings(); }
+        };
+    }
+
+    // ---------------------------------------------------------------- 설정 → 알림 (웹 푸시)
+    function pushSupport() {
+        var standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+        var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        if (ios && !standalone) return 'Safari 공유 버튼(□↑) → <b>홈 화면에 추가</b>로 앱을 설치한 뒤, 홈 화면의 쿄헤이 아이콘으로 열어서 켜 주세요. (iOS 16.4 이상)';
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return '이 브라우저는 알림을 지원하지 않아요.';
+        return '';
+    }
+    function deviceName() {
+        var u = navigator.userAgent;
+        return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'Windows' : '기기';
+    }
+    async function loadPush() { try { S.push = (await Core.readJSON(PUSH, { subs: [] })).data || { subs: [] }; } catch (e) { S.push = { subs: [] }; } return S.push; }
+    async function pageNotify(box) {
+        box.innerHTML = '<div class="wait">불러오는 중…</div>';
+        var p = await loadPush(), why = pushSupport(), mine = localStorage.getItem('push_endpoint') || '';
+        var here = (p.subs || []).some(function (s) { return s.endpoint === mine; }) && 'Notification' in window && Notification.permission === 'granted';
+        if (S.setPage !== 'notify') return;
+        box.innerHTML = '<div class="hint">' + esc(aiName()) + '의 답장·편지·답글이 저장되면 GitHub Actions가 이 폰으로 알림을 보내요. 알림 내용은 기기별로 암호화돼서 가요.</div>' +
+            '<div class="box"><span class="box-t">1. 알림 열쇠</span>' + (p.vapid_public
+                ? '<div class="ok">✓ 알림 열쇠가 있어요</div><div class="hint">알림 비밀 키를 잃어버렸거나 처음부터 다시 하고 싶을 때만 새로 만드세요. (모든 기기를 다시 등록해야 해요)</div><div class="btns"><button type="button" class="btn small" id="btn-vapid">새로 만들기</button></div>'
+                : '<div class="hint">처음 한 번만: 알림 열쇠를 만들고, 나오는 <b>알림 비밀 키</b>를 GitHub Secret <code>VAPID_PRIVATE_KEY</code>에 넣어요.</div><div class="btns"><button type="button" class="btn main" id="btn-vapid">알림 열쇠 만들기</button></div>') +
+            '<div id="vapid-out"></div></div>' +
+            '<div class="box"><span class="box-t">2. 이 기기</span>' + (why ? '<div class="hint warn">' + why + '</div>'
+                : here ? '<div class="ok">✓ 이 기기는 알림을 받아요</div><div class="btns"><button type="button" class="btn small" id="btn-ptest">이 기기 알림 확인</button><button type="button" class="btn small danger" id="btn-poff">이 기기 알림 끄기</button></div>'
+                    : '<div class="btns"><button type="button" class="btn main" id="btn-pon"' + (p.vapid_public ? '' : ' disabled') + '>🔔 이 기기에서 알림 받기</button></div>' + (p.vapid_public ? '' : '<div class="hint">먼저 1번을 해 주세요</div>')) + '</div>' +
+            '<div class="box"><span class="box-t">3. 옵션</span><label class="switch"><span>알림에 내용 미리 보기<br><small class="hint">끄면 "새 메시지가 왔어요"만 보여요</small></span><input type="checkbox" id="p-prev"' + (p.preview !== false ? ' checked' : '') + '></label>' +
+            '<div class="f-t">등록된 기기</div><ul class="devices">' + ((p.subs || []).map(function (s, i) {
+                return '<li><span>' + esc(s.device || '기기') + (s.endpoint === mine ? ' (이 기기)' : '') + '<br><small class="hint">' + (s.at ? dayLabel(s.at) : '') + '</small></span><button type="button" class="btn small" data-sdel="' + i + '">빼기</button></li>';
+            }).join('') || '<li><span class="hint">아직 없어요</span></li>') + '</ul></div>';
+        var on = $('#btn-pon'); if (on) on.onclick = pushOn;
+        var off = $('#btn-poff'); if (off) off.onclick = pushOff;
+        var test = $('#btn-ptest'); if (test) test.onclick = async function () {
+            var reg = await navigator.serviceWorker.ready;
+            reg.showNotification(aiName(), { body: '알림이 잘 보여요 ♡ (이 기기 확인용)', icon: 'icons/icon-192.png', tag: 'test' });
+        };
+        $('#btn-vapid').onclick = makeVapid;
+        $('#p-prev').onchange = function () { var v = this.checked; Core.modifyJSON(PUSH, { subs: [] }, function (d) { d.preview = v; }, '알림 설정').then(function (d) { S.push = d; toast('저장했어요'); }).catch(function (e) { toast(errText(e)); }); };
+        box.onclick = async function (e) {
+            var b = e.target.closest('[data-sdel]'); if (!b) return;
+            var s = p.subs[+b.dataset.sdel]; if (!s || !(await confirmBox((s.device || '기기') + ' 알림을 뺄까요?', '빼기'))) return;
+            try { S.push = await Core.modifyJSON(PUSH, { subs: [] }, function (d) { d.subs = (d.subs || []).filter(function (x) { return x.endpoint !== s.endpoint; }); }, '알림 기기 빼기'); renderSettings(); }
+            catch (err) { toast(errText(err)); }
+        };
+    }
+    async function makeVapid() {
+        if (S.push && S.push.vapid_public && !(await confirmBox('알림 열쇠를 새로 만들면 지금 등록된 기기가 모두 풀리고, Secret VAPID_PRIVATE_KEY도 새 값으로 바꿔야 해요. 할까요?', '새로 만들기'))) return;
+        try {
+            var kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+            var pub = b64url(new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey)));
+            var priv = (await crypto.subtle.exportKey('jwk', kp.privateKey)).d;
+            S.push = await Core.modifyJSON(PUSH, { subs: [] }, function (d) { d.vapid_public = pub; d.site = siteURL(); d.subs = []; if (d.preview == null) d.preview = true; }, '알림 열쇠');
+            localStorage.removeItem('push_endpoint');
+            await renderSettings();
+            var out = $('#vapid-out');
+            if (out) out.innerHTML = '<div class="f-t" style="margin-top:14px"><b>알림 비밀 키</b> — 지금 한 번만 보여요</div><div class="keybox" id="vapid-priv">' + esc(priv) + '</div>' +
+                '<div class="btns"><button type="button" class="btn small" id="btn-vcopy">복사</button></div>' +
+                '<ol class="hint"><li>GitHub 저장소 → Settings → Secrets and variables → Actions</li><li>New repository secret → 이름 <code>VAPID_PRIVATE_KEY</code>, 값 = 위 키 → Add secret</li><li>그다음 2번 "이 기기에서 알림 받기"</li></ol>';
+            var vc = $('#btn-vcopy'); if (vc) vc.onclick = function () { copy(priv); };
+        } catch (e) { toast(errText(e)); }
+    }
+    async function pushOn() {
+        var perm = await Notification.requestPermission();          // 버튼 누른 바로 그때 물어봐야 함 (iOS)
+        if (perm !== 'granted') { toast('알림이 꺼져 있어요. 아이폰 설정 → 알림 → 쿄헤이에서 켜 주세요', 4500); return; }
+        try {
+            var p = S.push || await loadPush();
+            var reg = await navigator.serviceWorker.ready;
+            var want = Core.unb64(p.vapid_public), sub = await reg.pushManager.getSubscription();
+            if (sub) {
+                var have = sub.options && sub.options.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
+                if (!have || Core.b64(have) !== Core.b64(want)) { await sub.unsubscribe(); sub = null; }
+            }
+            if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
+            var j = sub.toJSON();
+            S.push = await Core.modifyJSON(PUSH, { subs: [] }, function (d) {
+                d.subs = (d.subs || []).filter(function (s) { return s.endpoint !== j.endpoint; });
+                d.subs.push({ endpoint: j.endpoint, keys: j.keys, device: deviceName(), at: stamp() });
+                d.site = d.site || siteURL();
+            }, '알림 기기 등록');
+            localStorage.setItem('push_endpoint', j.endpoint);
+            toast('이제 답장이 오면 알려 줄게요 🔔', 3000);
+            renderSettings();
+        } catch (e) { toast('알림 등록 실패: ' + errText(e), 4000); }
+    }
+    async function pushOff() {
+        try {
+            var reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(), ep = localStorage.getItem('push_endpoint');
+            if (sub) { ep = sub.endpoint; await sub.unsubscribe(); }
+            S.push = await Core.modifyJSON(PUSH, { subs: [] }, function (d) { d.subs = (d.subs || []).filter(function (s) { return s.endpoint !== ep; }); }, '알림 기기 빼기');
+            localStorage.removeItem('push_endpoint'); toast('이 기기 알림을 껐어요'); renderSettings();
+        } catch (e) { toast(errText(e)); }
+    }
+    async function clearNotices() {          // 앱을 보고 있으면 쌓인 알림·배지 정리
+        if (document.visibilityState !== 'visible') return;
+        try {
+            if (navigator.clearAppBadge) navigator.clearAppBadge();
+            if ('serviceWorker' in navigator) {
+                var reg = await navigator.serviceWorker.getRegistration();
+                if (reg) (await reg.getNotifications()).forEach(function (n) { n.close(); });
+            }
+        } catch (e) { /* 지원 안 하는 기기 */ }
+    }
+
+    // ---------------------------------------------------------------- 처음 설정 (설치 마법사)
+    function showSetup(msg) {
+        $('#app').classList.add('hidden');
+        var el = $('#setup'); el.classList.remove('hidden');
+        var hasTok = !!Core.token();
+        el.innerHTML = '<div class="mb"><div class="win-t"><i></i><b>♡ kyohei.exe — 처음 설정</b><i></i></div><div class="sb">' +
+            '<h2>' + Theme.sprite('heart', 'var(--accent)', 2) + ' 어서 와요 ' + Theme.sprite('star', 'var(--p2)', 2) + '</h2>' +
+            '<div class="step">' + (hasTok ? '2 / 2 · 열쇠' : '1 / 2 · GitHub 토큰') + '</div>' + (msg ? '<div class="hint warn">' + esc(msg) + '</div>' : '') +
+            '<div id="setup-body"></div></div></div>';
+        if (!hasTok) setupToken(); else setupKey();
+    }
+    function setupToken() {
+        $('#setup-body').innerHTML = '<ol><li>GitHub 프사 → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token</li>' +
+            '<li>Repository access: Only select repositories → <b>' + esc(Core.repo()) + '</b></li><li>Permissions: <b>Contents</b>, <b>Actions</b> 둘 다 Read and write</li><li>Generate → 복사해서 아래에 붙여넣기</li></ol>' +
+            '<input type="password" id="su-tok" placeholder="github_pat_…" autocomplete="off"><div class="btns"><button type="button" class="btn main wide" id="su-tok-ok">확인</button></div>';
+        $('#su-tok-ok').onclick = async function () {
+            var v = $('#su-tok').value.trim(); if (!v) return;
+            this.disabled = true; Core.token(v);
+            try { await Core.api(''); showSetup(); }
+            catch (e) { Core.token(''); this.disabled = false; toast('저장소를 못 열어요: ' + errText(e), 3500); }
+        };
+    }
+    async function setupKey() {
+        var body = $('#setup-body'); body.innerHTML = '<div class="wait">확인 중…</div>';
+        var exists = false;
+        try { var r = await Core.api('/contents/data/config.json?ref=main', { raw: true }); exists = r.ok; if (r.status === 401 || r.status === 403) { Core.token(''); return showSetup('토큰 권한을 확인해 주세요'); } }
+        catch (e) { exists = false; }
+        if (exists) {
+            body.innerHTML = '<div class="hint">이미 쓰던 저장소예요. 처음 기기에서 만든 <b>열쇠</b>를 붙여 넣어 주세요.</div><input type="password" id="su-key" placeholder="열쇠 붙여넣기" autocomplete="off">' +
+                '<div class="btns"><button type="button" class="btn main wide" id="su-key-ok">확인</button></div><div class="btns"><button type="button" class="btn small" id="su-back">토큰 다시 넣기</button></div>';
+            $('#su-key-ok').onclick = async function () {
+                var v = $('#su-key').value.trim(); if (!v) return;
+                Core.keyText(v);
+                try { await Core.readJSON(CONF, {}); $('#setup').classList.add('hidden'); start(); }
+                catch (e) { Core.keyText(''); toast(errText(e)); }
+            };
+        } else {
+            var key = Core.newKey();
+            body.innerHTML = '<div class="hint">대화를 잠글 <b>열쇠</b>예요. 이 열쇠가 있어야 대화를 열 수 있어요.</div><div class="keybox">' + esc(key) + '</div>' +
+                '<div class="btns"><button type="button" class="btn" id="su-copy">복사</button></div><ol><li>GitHub 저장소 → Settings → Secrets and variables → Actions → <b>New repository secret</b></li>' +
+                '<li>Name: <code>VAULT_KEY</code>, Secret: 위 열쇠 → Add secret</li><li><b>메모장 등에 따로 보관</b>하세요. 잃어버리면 대화를 못 열어요.</li></ol>' +
+                '<label class="switch"><span>Secret에 넣고 따로 보관했어요</span><input type="checkbox" id="su-done"></label>' +
+                '<div class="btns"><button type="button" class="btn main wide" id="su-key-ok" disabled>시작하기</button></div><div class="btns"><button type="button" class="btn small" id="su-back">토큰 다시 넣기</button></div>';
+            $('#su-copy').onclick = function () { copy(key); };
+            $('#su-done').onchange = function () { $('#su-key-ok').disabled = !this.checked; };
+            $('#su-key-ok').onclick = async function () {
+                this.disabled = true; Core.keyText(key);
+                try {
+                    await Core.modifyJSON(CONF, {}, function (d) { var o = clone(DEFAULT_CONF); Object.keys(d || {}).forEach(function (k) { o[k] = d[k]; }); return o; }, '처음 설정');
+                    $('#setup').classList.add('hidden'); S.setPage = 'profile'; await start('settings');
+                    toast('이름·프롬프트·모델부터 저장해 주세요 ♡', 3500);
+                } catch (e) { Core.keyText(''); this.disabled = false; toast(errText(e), 3500); }
+            };
+        }
+        $('#su-back').onclick = function () { Core.token(''); showSetup(); };
+    }
+
+    // ---------------------------------------------------------------- 시작
+    async function reloadAll() {
+        var res = await Promise.all([Core.readJSON(CONF, {}), Core.readJSON(CHAT, EMPTY()), Core.readJSON(THEME, null).catch(function () { return { data: null }; })]);
+        S.conf = res[0].data || {}; S.draft = clone(S.conf);
+        adopt(res[1].data);
+        if (res[2].data) { S.theme = Object.assign({ use: 'candy', dark: 'night', mine: [], emoji: [] }, res[2].data); cacheTheme(); }
+        applyTheme(); loadEmoji();
+    }
+    async function start(tab) {
+        if (!Core.token() || !Core.keyText()) return showSetup();
+        $('#app').classList.remove('hidden');
+        try { await reloadAll(); }
+        catch (e) {
+            if (e.code || e.status === 401 || e.status === 403) {
+                if (e.code === 'badkey' || e.code === 'nokey') Core.keyText('');
+                if (e.status === 401 || e.status === 403 || e.code === 'notoken') Core.token('');
+                return showSetup(errText(e));
+            }
+            toast(errText(e), 3500);
+        }
+        S.loaded = true;
+        go(tab || (location.hash || '#chat').slice(1).replace(/[^a-z]/g, '') || 'chat');
+        if (['chat', 'letter', 'settings'].indexOf(S.tab) < 0) go('chat');
+        clearNotices();
+    }
+
+    // 아이폰 키보드: 보이는 높이에 맞춰 화면 크기 조절 (입력창이 키보드에 안 가려지게)
+    function fitViewport() {
+        var vv = window.visualViewport; if (!vv) return;
+        var root = document.documentElement.style;
+        var f = function () {
+            root.setProperty('--app-h', vv.height + 'px');
+            root.setProperty('--app-top', vv.offsetTop + 'px');
+            if (S.tab === 'chat' && document.activeElement === $('#input')) toBottom();
+        };
+        vv.addEventListener('resize', f); vv.addEventListener('scroll', f); f();
+    }
+
+    function init() {
+        log = $('#log');
+        try { var tc = JSON.parse(localStorage.getItem('theme_cache') || 'null'); if (tc) S.theme = Object.assign(S.theme, tc); } catch (e) {}
+        applyTheme();
+        darkMQ.addEventListener && darkMQ.addEventListener('change', function () { applyTheme(); });
+        fitViewport();
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js', { scope: './' }).catch(function () {});
+            navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.type === 'open' && S.loaded) { go(e.data.tab === 'letter' ? 'letter' : 'chat'); reloadChat(true); } });
+        }
+
+        // 탭
+        $('#tabs').onclick = function (e) {
+            var b = e.target.closest('[data-tab]'); if (!b) return;
+            if (b.dataset.tab === S.tab) { if (S.tab === 'settings') { S.setPage = null; editing = null; applyTheme(); renderSettings(); } if (S.tab === 'letter') { S.letterOpen = null; renderLetters(); } }
+            go(b.dataset.tab);
+        };
+
+        // 채팅
+        var ta = $('#input');
+        ta.addEventListener('input', function () { autoGrow(ta); });
+        ta.addEventListener('focus', function () { $('#app').classList.add('typing'); setTimeout(toBottom, 300); });
+        ta.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== ta) $('#app').classList.remove('typing'); }, 150); });
+        ta.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !isTouch()) { e.preventDefault(); $('#composer').requestSubmit(); }
+        });
+        $('#composer').onsubmit = function (e) {
+            e.preventDefault();
+            var v = ta.value.replace(/\s+$/, ''); if (!v.trim()) return;
+            ta.value = ''; autoGrow(ta);
+            if (isTouch()) ta.focus();
+            send(v).catch(function () {});
+        };
+        $('#btn-send').addEventListener('mousedown', function (e) { e.preventDefault(); });     // 보내도 키보드 안 내려가게
+        $('#btn-photo').onclick = function () { $('#file-photo').click(); };
+        $('#file-photo').onchange = async function (e) {
+            var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+            toast('사진 올리는 중…', 10000);
+            try {
+                var r = await Core.uploadImage(f, 'chat'); picURL[r.path] = r.url;
+                var cap = ta.value.trim(); ta.value = ''; autoGrow(ta);
+                toast('보냈어요'); send(cap, r).catch(function () {});
+            } catch (err) { toast('사진을 못 올렸어요: ' + errText(err), 3500); }
+        };
+        log.addEventListener('scroll', function () {
+            if (log.scrollTop < 60 && (S.chat.chat || []).length > S.shown) { S.shown += 200; renderChat(); }
+        });
+        var lastTap = { id: '', t: 0 };
+        log.addEventListener('click', function (e) {
+            if (e.target.closest('#more')) { S.shown += 200; renderChat(); return; }
+            if (e.target.closest('[data-retry]')) { var row = e.target.closest('[data-row]'); if (row) { S.failed = {}; renderChat(); kick(); } return; }
+            var pic = e.target.closest('.pic img'); if (pic && pic.src) { var v = $('#viewer'); $('img', v).src = pic.src; v.classList.remove('hidden'); return; }
+            var chip = e.target.closest('.bub.chip');
+            if (chip) {                                     // OOC 칩 두 번 누르면 원문 수정
+                var now = Date.now();
+                if (lastTap.id === chip.dataset.id && now - lastTap.t < 400) {
+                    var r = findRow(chip.dataset.id);
+                    if (r) editBox('OOC 원문', r.text || '').then(function (t) { if (t != null) patchRow(r.id, function (x) { x.text = t; }, '수정'); });
+                    lastTap = { id: '', t: 0 };
+                } else lastTap = { id: chip.dataset.id, t: now };
+            }
+        });
+        longPress(log, '.bub:not(.typing)', bubbleMenu);
+        $('#viewer').onclick = function () { this.classList.add('hidden'); };
+        $('#btn-search').onclick = openSearch;
+        $('#btn-favs').onclick = openFavs;
+        $('#btn-reload').onclick = function () { reloadChat(); toast('새로 읽었어요'); };
+        $('#who').onclick = function () { S.setPage = 'profile'; go('settings'); };
+
+        // 편지
+        $('#letters').addEventListener('click', function (e) {
+            if (e.target.closest('#btn-letter')) { askLetter(letterDay(), false); return; }
+            var it = e.target.closest('[data-letter]'); if (it) { S.letterOpen = it.dataset.letter; renderLetters(); $('#letter-view').scrollTop = 0; }
+        });
+        longPress($('#letters'), '[data-letter]', function (el) { letterMenu(el.dataset.letter); });
+        longPress($('#letter-view'), '.paper', function (el) { letterMenu(el.dataset.paper); });
+        $('#letter-view').addEventListener('click', function (e) {
+            if (e.target.closest('#btn-reply')) sendReply(S.letterOpen);
+            if (e.target.closest('#btn-reask')) askReply(S.letterOpen);
+        });
+        $('#letter-back').onclick = function () { S.letterOpen = null; renderLetters(); };
+
+        // 설정
+        $('#settings').addEventListener('click', function (e) {
+            var b = e.target.closest('[data-page]'); if (b && !S.setPage) { S.setPage = b.dataset.page; renderSettings(); }
+        });
+        $('#set-back').onclick = function () {
+            if (editing) { editing = null; applyTheme(); renderSettings(); return; }
+            S.setPage = null; renderSettings();
+        };
+        $('#btn-save').onclick = saveConf;
+        $('#btn-revert').onclick = function () { S.draft = clone(S.conf); renderSettings(); updateSavebar(); };
+
+        // 돌아왔을 때 다시 읽기
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible' && S.loaded && !S.running) reloadChat(true);
+            clearNotices();
+        });
+        window.addEventListener('beforeunload', function (e) { if (S.saving.length) { e.preventDefault(); e.returnValue = ''; } });
+
+        start();
+    }
+
+    document.addEventListener('DOMContentLoaded', init);
+})();
