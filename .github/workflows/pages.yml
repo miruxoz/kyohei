@@ -1,5 +1,6 @@
 # 사이트(GitHub Pages) 올리기 — 화면 파일이 바뀔 때만 실행 (대화가 저장될 때마다 사이트를 다시 만들지 않게)
 # 저장소 Settings → Pages → Source 를 "GitHub Actions" 로 두면 됨
+# build(사이트 파일 묶어서 올리기) → deploy(올린 묶음을 Pages 에 내보내기) 두 단계로 나눔 (GitHub 공식 방식)
 name: pages
 
 on:
@@ -15,25 +16,29 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # 사이트에 필요한 파일만 (data/ 는 사이트로 내보내지 않음 — 앱은 GitHub API 로 읽음)
       - run: |
           mkdir _site
           cp index.html style.css core.js theme.js app.js sw.js manifest.webmanifest _site/
           cp -r icons _site/
-          touch _site/.nojekyll
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
