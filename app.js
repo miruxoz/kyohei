@@ -2002,7 +2002,14 @@
         var vv = window.visualViewport; if (!vv) return;
         var root = document.documentElement.style;
         var f = function () {
-            root.setProperty('--app-h', vv.height + 'px');
+            var h = vv.height;
+            // 홈 화면 앱(시계 줄 뒤까지 까는 모드)에서 아이폰이 화면 높이를 시계 줄만큼 짧게 알려 주는 문제 →
+            // 키보드가 안 올라왔으면(차이가 작으면) 화면 전체 높이로
+            if (navigator.standalone && screen.height) {
+                var full = innerWidth > innerHeight ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+                if (full - h > 0 && full - h < 120) h = full;
+            }
+            root.setProperty('--app-h', h + 'px');
             root.setProperty('--app-top', vv.offsetTop + 'px');
             if (S.tab === 'chat' && document.activeElement === $('#input')) toBottom();
             placePreview();
