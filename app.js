@@ -1840,6 +1840,57 @@
     }
     function ink(bgHex) { return lum(bgHex) > 0.33 ? '#111111' : '#ffffff'; }
 
+    // 배경 그림 속 캐릭터 오려 내기: 바탕색과 확 다른 진한 선이 모인 가장 큰 덩어리를 찾아서 그 둘레만
+    //   (도트·무늬처럼 흩어진 작은 점은 무시. 덩어리가 없거나 너무 크면(무늬가 꽉 찬 그림) 포기)
+    async function cutCharacter(bmp) {
+        try {
+            var S0 = 300, sc = S0 / Math.max(bmp.width, bmp.height), w = Math.round(bmp.width * sc), h = Math.round(bmp.height * sc);
+            var c = document.createElement('canvas'); c.width = w; c.height = h;
+            var ctx = c.getContext('2d'); ctx.drawImage(bmp, 0, 0, w, h);
+            var d = ctx.getImageData(0, 0, w, h).data, count = {}, best = null;
+            for (var i = 0; i < d.length; i += 16) {             // 바탕색 = 가장 흔한 색
+                var key = (d[i] >> 4) + ',' + (d[i + 1] >> 4) + ',' + (d[i + 2] >> 4);
+                count[key] = (count[key] || 0) + 1; if (!best || count[key] > count[best]) best = key;
+            }
+            var bg = best.split(',').map(function (v) { return +v * 16 + 8; });
+            var diff = function (j) { return Math.abs(d[j] - bg[0]) + Math.abs(d[j + 1] - bg[1]) + Math.abs(d[j + 2] - bg[2]); };
+            var C = 10, gw = Math.ceil(w / C), gh = Math.ceil(h / C), cells = {};
+            for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+                var j = (y * w + x) * 4;
+                if (d[j + 3] > 100 && diff(j) > 150) { var k = Math.floor(x / C) + ',' + Math.floor(y / C); cells[k] = (cells[k] || 0) + 1; }
+            }
+            var on = {}; Object.keys(cells).forEach(function (k) { if (cells[k] >= 3) on[k] = 1; });
+            var seen = {}, top = [];
+            Object.keys(on).forEach(function (k0) {
+                if (seen[k0]) return;
+                var st = [k0], comp = []; seen[k0] = 1;
+                while (st.length) {
+                    var a = st.pop(), p = a.split(',').map(Number); comp.push(p);
+                    for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) {
+                        var b = (p[0] + dx) + ',' + (p[1] + dy); if (on[b] && !seen[b]) { seen[b] = 1; st.push(b); }
+                    }
+                }
+                if (comp.length > top.length) top = comp;
+            });
+            if (top.length < 8) return null;
+            var xs = top.map(function (p) { return p[0]; }), ys = top.map(function (p) { return p[1]; });
+            var bx = Math.min.apply(0, xs), by = Math.min.apply(0, ys), bw = Math.max.apply(0, xs) - bx + 1, bh = Math.max.apply(0, ys) - by + 1;
+            if (bw * bh > gw * gh * 0.5 || bw >= gw - 1) return null;          // 그림 전체에 퍼진 무늬
+            var f = 1 / sc, pad = 6;
+            var X = Math.max(0, Math.floor(bx * C * f) - pad), Y = Math.max(0, Math.floor(by * C * f) - pad);
+            var X2 = Math.min(bmp.width, Math.ceil((bx + bw) * C * f) + pad), Y2 = Math.min(bmp.height, Math.ceil((by + bh) * C * f) + pad);
+            var o = document.createElement('canvas'); o.width = X2 - X; o.height = Y2 - Y;
+            var oc = o.getContext('2d'); oc.drawImage(bmp, X, Y, o.width, o.height, 0, 0, o.width, o.height);
+            var od = oc.getImageData(0, 0, o.width, o.height), q = od.data;
+            for (var m = 0; m < q.length; m += 4) {             // 바탕색 → 투명 (가장자리는 살짝 남겨 부드럽게)
+                var df = Math.abs(q[m] - bg[0]) + Math.abs(q[m + 1] - bg[1]) + Math.abs(q[m + 2] - bg[2]);
+                if (df < 24) q[m + 3] = 0; else if (df < 60) q[m + 3] = Math.round(q[m + 3] * (df - 24) / 36);
+            }
+            oc.putImageData(od, 0, 0);
+            return await new Promise(function (r) { o.toBlob(r, 'image/png'); });
+        } catch (e) { return null; }
+    }
+
     async function importKTheme(file, progress) {
         if (file.size > 40 * 1024 * 1024) throw new Error('파일이 너무 커요 (40MB까지)');
         var buf = await file.arrayBuffer(), idx = await unzipIndex(buf);
@@ -1966,13 +2017,12 @@
         var bullet = pass.filter(function (k) { return /code0?1/.test(k) && /select/.test(k); })[0] || pass.filter(function (k) { return /code0?1/.test(k); })[0];
         var bullImg = bullet && await pick(null, bullet);
         if (bullImg) { total++; t.iconImg.m3 = await put(bullImg, 'icon', 192); }
-        var bigImg = null;
-        for (var pk of pass) {
-            if (/code\d|bg|background/.test(pk)) continue;
-            var im = await pick(null, pk);
-            if (im && (!bigImg || im.bmp.width * im.bmp.height / (im.s * im.s) > bigImg.bmp.width * bigImg.bmp.height / (bigImg.s * bigImg.s))) bigImg = im;
+        // 잠금 화면 배경 속 캐릭터만 오려서 → 비어 있는 화면 그림
+        var pbg = await pick(kImage(g('BackgroundStyle-Passcode', '-ios-background-image')), 'passcodeBgImage');
+        if (pbg) {
+            var cut = await cutCharacter(pbg.bmp);
+            if (cut) { total++; t.emptyImg = await put({ blob: cut }, 'icon', 480); }
         }
-        if (bigImg) { total++; t.emptyImg = await put(bigImg, 'icon', 480); }
         var keep = Theme.clean(t);
         var ok = await saveTheme(function (d) { d.mine = (d.mine || []).concat([keep]); d.use = keep.id; }, '카톡 테마 가져오기');
         if (!ok) throw new Error('테마를 저장하지 못했어요');
