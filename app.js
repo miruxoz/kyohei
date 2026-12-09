@@ -7,7 +7,7 @@
     'use strict';
 
     var CHAT = 'data/chat.json', CONF = 'data/config.json', THEME = 'data/theme.json', PUSH = 'data/push.json';
-    var EMPTY = function () { return { chat: [], letters: {}, notes: [], memory: { summary: '', upto: '' } }; };
+    var EMPTY = function () { return { chat: [], letters: {}, notes: [], events: [], memory: { summary: '', upto: '' } }; };
     var OOC_RE = /\*\s*OOC\s*[:：][\s\S]*?\*/gi;
     var PHOTO_RE = /^\(\s*사진\s*[:：]\s*([^()]+?)\s*\)$/;
     var DEFAULT_CONF = {
@@ -68,6 +68,8 @@
         stamps: '<circle cx="12" cy="12" r="8.5"/><path d="M8.8 14.2c.8 1.2 1.9 1.8 3.2 1.8s2.4-.6 3.2-1.8"/><path d="M9.3 9.8v.6M14.7 9.8v.6"/>',
         sub: '<path d="M4 6.5h9M8.5 4.5v2M6 6.5c.4 2.6 2.4 4.6 5 5.5M11 6.5c-.6 3-2.8 5.3-6 6.5"/><path d="M13 20l3.5-8 3.5 8M14.2 17.3h4.6"/>',
         reload: '<path d="M19 12.5a7 7 0 1 1-2.1-5.6"/><path d="M19.5 4v4.5H15"/>',
+        cal: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>',
+        close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
         note: '<path d="M6.5 3.5h8l3 3v14h-11z"/><path d="M14.5 3.5v3h3M9 11h6M9 14.5h6M9 18h3.5"/>',
         check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
         trash: '<path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.9 12.2a1 1 0 0 0 1 .8h7.2a1 1 0 0 0 1-.8L17.5 7M10.3 10.5v6M13.7 10.5v6"/>',
@@ -676,6 +678,12 @@
         rows.forEach(function (r, i) {
             var prev = rows[i - 1], next = rows[i + 1];
             if (!opts.noDays && (!prev || prev.at.slice(0, 10) !== r.at.slice(0, 10))) out.push('<div class="day">' + dayLabel(r.at) + '</div>');
+            if (r.kind === 'event') {                       // 쿄헤이가 캘린더에 일정을 넣었다는 작은 줄
+                out.push('<div class="row sysline" data-row="' + esc(r.id) + '"><button type="button" data-evgo="' + esc(r.ev || '') + '">' + esc(r.text || '📅 일정 추가') + '</button></div>');
+                return;
+            }
+            if (prev && prev.kind === 'event') prev = { from: 'sys', at: prev.at };
+            if (next && next.kind === 'event') next = { from: 'sys', at: next.at };
             var newDay = prev && prev.at.slice(0, 10) !== r.at.slice(0, 10);
             var head = r.from === 'ai' && (!prev || prev.from !== 'ai' || newDay);
             var showTime = !sameGroup(r, next);
@@ -750,13 +758,14 @@
     function revealAll() { clearTimeout(S.revealT); if (revealing()) { S.hide = {}; renderChat(); } }
     function adopt(data) {
         if (!data) return;
-        data.chat = data.chat || []; data.letters = data.letters || {}; data.notes = data.notes || []; data.memory = data.memory || { summary: '', upto: '' };
+        data.chat = data.chat || []; data.letters = data.letters || {}; data.notes = data.notes || []; data.events = data.events || []; data.memory = data.memory || { summary: '', upto: '' };
         // 아직 저장 중인 내 말풍선은 남겨 둠
         var ids = {}; data.chat.forEach(function (r) { ids[r.id] = 1; });
         (S.chat.chat || []).forEach(function (r) { if (r._pending && !ids[r.id]) data.chat.push(r); });
         data.chat.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; });
         S.chat = data;
         if (S.notesOn) renderNotes();
+        if (S.calOn) renderCal();
     }
 
     // ---------------------------------------------------------------- 보내기
@@ -882,21 +891,26 @@
         m.innerHTML = '<header class="bar center"><button type="button" class="ibtn back" data-cm="back" aria-label="뒤로">' + ico('back') + '</button>' +
             '<h1 class="title">' + esc(aiName()) + '</h1><span class="ibtn back hidden"></span></header>' +
             '<div class="cm-top">' +
-            '<button type="button" data-cm="sub"><span class="cm-i sub-' + S.lang + '">' + (S.lang === 'ko' ? '가' : 'あ') + '</span><span>자막 ' + (S.lang === 'ko' ? '한국어' : '일본어') + '</span></button>' +
-            '<button type="button" data-cm="reload"><span class="cm-i">' + ico('reload') + '</span><span>새로 고침</span></button>' +
-            '<button type="button" data-cm="notify"><span class="cm-i">' + ico('notify') + '</span><span>알림 설정</span></button></div>' +
+            '<button type="button" data-cm="sub">' + cmIcon('m1', '<span class="cm-i sub-' + S.lang + '">' + (S.lang === 'ko' ? '가' : 'あ') + '</span>') + '<span>자막 ' + (S.lang === 'ko' ? '한국어' : '일본어') + '</span></button>' +
+            '<button type="button" data-cm="reload">' + cmIcon('m2', '<span class="cm-i">' + ico('reload') + '</span>') + '<span>새로 고침</span></button>' +
+            '<button type="button" data-cm="notify">' + cmIcon('m3', '<span class="cm-i">' + ico('notify') + '</span>') + '<span>알림 설정</span></button></div>' +
             '<div class="menu cm-list">' +
-            [['notes', 'note', '노트'], ['favs', 'heart', '하트 모아 보기'], ['archive', 'archive', '지난 대화'], ['settings', 'gear', '설정']].map(function (x) {
+            [['notes', 'note', '노트'], ['cal', 'cal', '캘린더'], ['favs', 'heart', '하트 모아 보기'], ['archive', 'archive', '지난 대화'], ['settings', 'gear', '설정']].map(function (x) {
                 return '<button type="button" data-cm="' + x[0] + '"><span class="mi">' + ico(x[1]) + '</span><span class="ml">' + x[2] + '</span><span class="mc">' + ico('chev') + '</span></button>';
             }).join('') + '</div>' +
             '<div class="menu cm-list">' +
             '<button type="button" data-cm="pick"><span class="mi">' + ico('check') + '</span><span class="ml">대화 골라서 지우기</span><span class="mc">' + ico('chev') + '</span></button>' +
             '<button type="button" data-cm="reset" class="cm-danger"><span class="mi">' + ico('trash') + '</span><span class="ml">대화 초기화</span><span class="mc">' + ico('chev') + '</span></button></div>';
     }
+    function cmIcon(k, fallback) {        // 카톡 테마에 남는 탭 아이콘이 있으면 그걸로
+        var t = findTheme(currentThemeId()), im = t && t.iconImg && t.iconImg[k];
+        return im && im.path ? '<span class="cm-i img"><img alt="" data-cmi="' + esc(im.path) + '" data-mime="' + esc(im.mime || 'image/png') + '"></span>' : fallback;
+    }
     function openChatMenu() {
         openStampPanel(false); $('#input').blur();
         renderChatMenu();
         var m = $('#cmenu'); m.classList.remove('hidden', 'out'); play(m, 'push-in');
+        $$('img[data-cmi]', m).forEach(function (img) { assetURL(img.dataset.cmi, img.dataset.mime).then(function (u) { if (u) img.src = u; }); });
     }
     function closeChatMenu(now) {
         var m = $('#cmenu'); if (m.classList.contains('hidden')) return;
@@ -981,7 +995,7 @@
 
     // ---------------------------------------------------------------- 검색 · 하트 모아 보기 · 보관함 (겹쳐 뜨는 화면)
     function overlay(title, bodyHTML, search) {
-        var o = $('#overlay'); S.notesOn = false;
+        var o = $('#overlay'); S.notesOn = false; S.calOn = false;
         o.innerHTML = '<header class="bar center"><button type="button" class="ibtn back" data-close aria-label="뒤로">' + ico('back') + '</button><h1 class="title">' +
             esc(title) + '</h1><span class="ibtn ghost"></span></header>' +
             (search ? '<div class="ov-search"><input type="search" placeholder="찾을 글자" enterkeyhint="search"></div>' : '') + '<div class="list">' + bodyHTML + '</div>';
@@ -1164,6 +1178,158 @@
                 } catch (e) { toast(errText(e)); }
             } }
         ]);
+    }
+
+    // ---------------------------------------------------------------- 캘린더
+    //   chat.json 의 events = [{ id, from: 'ai' | 'me', who: 'us'(둘) | 'ai'(쿄헤이) | 'me'(세이), title, date, end?, time?, memo?, at }]
+    //   설정 anniv = 사귄 날 (1일). D+ 와 100일·주년 표시
+    function evWhoLabel(w) { return w === 'ai' ? shortAi() : w === 'me' ? userName() : '둘'; }
+    function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+    function todayStr() { return stamp().slice(0, 10); }
+    function dayNum(s) { return Math.round(new Date(s + 'T12:00:00').getTime() / 86400000); }
+    function evsOn(day) {
+        return (S.chat.events || []).filter(function (e) { return e.date <= day && day <= (e.end || e.date); })
+            .sort(function (a, b) { return (a.time || '') < (b.time || '') ? -1 : 1; });
+    }
+    function annivOn(day) {                  // 100일 단위 · 주년
+        var a = String(conf('anniv') || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || day < a) return '';
+        var n = dayNum(day) - dayNum(a) + 1;
+        if (day !== a && day.slice(5) === a.slice(5)) return (+day.slice(0, 4) - +a.slice(0, 4)) + '주년';
+        return n % 100 === 0 ? n + '일' : day === a ? '1일' : '';
+    }
+    function dPlus() { var a = String(conf('anniv') || ''); return /^\d{4}-\d{2}-\d{2}$/.test(a) ? dayNum(todayStr()) - dayNum(a) + 1 : null; }
+    function openCal(day) {
+        var o = overlay('', '');
+        S.calOn = true;
+        var d = day || todayStr();
+        S.cal = { y: +d.slice(0, 4), m: +d.slice(5, 7), sel: day || null };
+        o.classList.add('calv');
+        o.innerHTML = '<header class="bar cal-bar"><button type="button" class="ibtn" data-close aria-label="닫기">' + ico('close') + '</button>' +
+            '<div class="cal-who">' + avatarHTML() + '<b>' + esc(shortAi()) + '</b></div>' +
+            '<button type="button" class="ibtn" data-ctoday aria-label="오늘로">' + ico('cal') + '</button></header>' +
+            '<div class="cal-wrap"><div class="cal-card"></div></div>' +
+            '<button type="button" class="cal-fab" data-cadd aria-label="일정 추가">＋</button><div class="cal-sheet hidden"></div>';
+        loadPics(o);
+        o.onclick = calClick;
+        var startX = 0, startY = 0, card = $('.cal-card', o);
+        card.addEventListener('touchstart', function (e) { startX = e.touches[0].clientX; startY = e.touches[0].clientY; }, { passive: true });
+        card.addEventListener('touchend', function (e) {
+            var dx = e.changedTouches[0].clientX - startX, dy = e.changedTouches[0].clientY - startY;
+            if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) calMove(dx < 0 ? 1 : -1);
+        }, { passive: true });
+        renderCal();
+    }
+    function calMove(k) { var c = S.cal; c.m += k; if (c.m > 12) { c.m = 1; c.y++; } if (c.m < 1) { c.m = 12; c.y--; } renderCal(); }
+    function renderCal() {
+        var o = $('#overlay'); if (!S.calOn || o.classList.contains('hidden') || !S.cal) { S.calOn = false; return; }
+        var c = S.cal, first = new Date(c.y, c.m - 1, 1), start = new Date(c.y, c.m - 1, 1 - first.getDay());
+        var days = new Date(c.y, c.m, 0).getDate(), weeks = Math.ceil((first.getDay() + days) / 7), today = todayStr(), dp = dPlus();
+        var html = '<div class="cal-top"><label class="cal-month">' + c.y + '년 ' + c.m + '월 <span class="cal-caret">▾</span>' +
+            '<input type="month" id="cal-month" value="' + c.y + '-' + String(c.m).padStart(2, '0') + '"></label>' +
+            '<button type="button" class="cal-dp" data-anniv>' + (dp && dp > 0 ? 'D+' + dp + ' 💕' : '💕 사귄 날 정하기') + '</button></div>' +
+            '<div class="cal-wd">' + '일월화수목금토'.split('').map(function (w) { return '<span>' + w + '</span>'; }).join('') + '</div>' +
+            '<div class="cal-grid" style="grid-template-rows:repeat(' + weeks + ',minmax(78px,1fr))">';
+        for (var i = 0; i < weeks * 7; i++) {
+            var dt = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i), ds = ymd(dt), evs = evsOn(ds), an = annivOn(ds);
+            var cls = 'cal-c' + (dt.getMonth() !== c.m - 1 ? ' out' : '') + (dt.getDay() === 0 ? ' sun' : '') + (ds === today ? ' today' : '') + (ds === c.sel ? ' sel' : '');
+            var bars = (an ? '<i class="evb w-ann">💕 ' + an + '</i>' : '') + evs.slice(0, an ? 2 : 3).map(function (e) {
+                return '<i class="evb w-' + esc(e.who || 'us') + (e.end && ds !== e.date ? ' cont' : '') + '">' + esc(e.title || '') + '</i>';
+            }).join('') + (evs.length > (an ? 2 : 3) ? '<i class="evb more">+' + (evs.length - (an ? 2 : 3)) + '</i>' : '');
+            html += '<button type="button" class="' + cls + '" data-day="' + ds + '"><span class="cn">' + dt.getDate() + '</span>' +
+                ((S.chat.letters || {})[ds] ? '<span class="cal-lt">💌</span>' : '') + '<span class="cal-evs">' + bars + '</span></button>';
+        }
+        $('.cal-card', o).innerHTML = html + '</div>';
+        var mi = $('#cal-month'); mi.onchange = function () { var v = this.value; if (/^\d{4}-\d{2}$/.test(v)) { c.y = +v.slice(0, 4); c.m = +v.slice(5, 7); renderCal(); } };
+        if (c.sel) renderDay(); else $('.cal-sheet', o).classList.add('hidden');
+    }
+    function renderDay() {
+        var o = $('#overlay'), sh = $('.cal-sheet', o), day = S.cal.sel; if (!sh || !day) return;
+        var evs = evsOn(day), an = annivOn(day), lt = (S.chat.letters || {})[day];
+        var chats = (S.chat.chat || []).filter(function (r) { return r.at.slice(0, 10) === day && r.kind !== 'event'; });
+        var notes = (S.chat.notes || []).filter(function (n) { return (n.at || '').slice(0, 10) === day; });
+        var d = new Date(day + 'T12:00:00');
+        var html = '<div class="cs-grab" data-cclose></div><div class="cs-h"><b>' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + WEEK[d.getDay()] + '요일</b>' +
+            (day !== todayStr() && dPlus() != null && day >= conf('anniv') ? '<small>D+' + (dayNum(day) - dayNum(conf('anniv')) + 1) + '</small>' : '') + '</div><div class="cs-list">';
+        if (an) html += '<div class="cs-ev w-ann"><i></i><div><b>💕 사귄 지 ' + esc(an) + '</b></div></div>';
+        evs.forEach(function (e) {
+            html += '<button type="button" class="cs-ev w-' + esc(e.who || 'us') + '" data-ev="' + esc(e.id) + '"><i></i><div><b>' + esc(e.title || '(제목 없음)') + '</b>' +
+                '<small>' + esc(evWhoLabel(e.who)) + (e.time ? ' · ' + esc(e.time) : '') + (e.end ? ' · ' + esc(e.date.slice(5).replace('-', '/')) + '~' + esc(e.end.slice(5).replace('-', '/')) : '') +
+                (e.from === 'ai' ? ' · ' + esc(shortAi()) + ' 추가' : '') + '</small>' + (e.memo ? '<p>' + esc(e.memo) + '</p>' : '') + '</div></button>';
+        });
+        if (!an && !evs.length) html += '<div class="cs-empty"><b>일정이 없어요</b><small>＋를 눌러 일정을 만들어 보세요</small></div>';
+        if (lt || chats.length || notes.length) {
+            html += '<div class="cs-rec">';
+            if (lt) html += '<button type="button" data-cletter="' + day + '">💌 이날의 편지</button>';
+            if (chats.length) html += '<button type="button" data-cchat="' + esc(chats[0].id) + '">💬 이날 대화 보기 <small>' + chats.length + '</small></button>';
+            notes.forEach(function (n) { html += '<button type="button" data-cnote="' + esc(n.id) + '">📝 ' + esc(n.title || '노트') + '</button>'; });
+            html += '</div>';
+        }
+        sh.innerHTML = html + '</div>';
+        sh.classList.remove('hidden');
+    }
+    function calClick(e) {
+        var t = e.target, b;
+        if (t.closest('[data-close]')) { S.calOn = false; closeOverlay(true); return; }
+        if (t.closest('[data-ctoday]')) { var td = todayStr(); S.cal.y = +td.slice(0, 4); S.cal.m = +td.slice(5, 7); S.cal.sel = td; renderCal(); return; }
+        if (t.closest('[data-cadd]')) { editEvent(null, S.cal.sel || todayStr()); return; }
+        if (t.closest('[data-anniv]')) { setAnniv(); return; }
+        if ((b = t.closest('[data-day]'))) { S.cal.sel = S.cal.sel === b.dataset.day ? null : b.dataset.day; renderCal(); return; }
+        if (t.closest('[data-cclose]')) { S.cal.sel = null; renderCal(); return; }
+        if ((b = t.closest('[data-ev]'))) { editEvent(b.dataset.ev); return; }
+        if ((b = t.closest('[data-cletter]'))) { S.calOn = false; closeOverlay(); S.letterOpen = b.dataset.cletter; go('letter'); renderLetters(); return; }
+        if ((b = t.closest('[data-cchat]'))) { S.calOn = false; jumpTo(b.dataset.cchat); return; }
+        if ((b = t.closest('[data-cnote]'))) { openNotes(b.dataset.cnote); return; }
+    }
+    async function setAnniv() {
+        var v = await modal('<div class="f-t">사귄 날 (1일)</div><div class="hint" style="margin:6px 0 10px">이날이 1일이 돼요. 100일·주년은 캘린더에 자동으로 표시돼요.</div>' +
+            '<input type="date" class="in" id="an-in" value="' + esc(conf('anniv') || todayStr()) + '">',
+            [{ label: '취소', value: null }, { label: '저장', cls: 'main', value: function (m) { return $('#an-in', m).value; } }]);
+        if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+        try { var d = await Core.modifyJSON(CONF, {}, function (x) { x.anniv = v; }, '사귄 날'); S.conf = d; S.draft = clone(d); renderCal(); toast('저장했어요 💕'); }
+        catch (e) { toast('저장 못 했어요: ' + errText(e), 3500); }
+    }
+    async function editEvent(id, day) {
+        var e = id ? (S.chat.events || []).filter(function (x) { return x.id === id; })[0] : null;
+        if (id && !e) return;
+        var who = e ? e.who || 'us' : 'us';
+        var seg = [['us', '💗 둘'], ['ai', '🩵 ' + shortAi()], ['me', '💛 ' + userName()]].map(function (x) {
+            return '<label><input type="radio" name="ev-who" value="' + x[0] + '"' + (who === x[0] ? ' checked' : '') + '><span>' + esc(x[1]) + '</span></label>';
+        }).join('');
+        var btns = [{ label: '취소', value: null }];
+        if (e) btns.push({ label: '삭제', value: 'del' });
+        btns.push({ label: '저장', cls: 'main', value: function (m) {
+            return { title: $('#ev-t', m).value.trim(), who: ($('input[name="ev-who"]:checked', m) || {}).value || 'us', date: $('#ev-d', m).value,
+                end: $('#ev-e', m).value, time: $('#ev-tm', m).value, memo: $('#ev-m', m).value.trim() };
+        } });
+        var v = await modal('<div class="f-t">' + (e ? '일정 고치기' : '새 일정') + '</div>' +
+            '<input type="text" class="in" id="ev-t" placeholder="제목" maxlength="40" value="' + esc(e ? e.title || '' : '') + '">' +
+            '<div class="seg ev-seg">' + seg + '</div>' +
+            '<div class="ev-row"><label>날짜<input type="date" class="in" id="ev-d" value="' + esc(e ? e.date : day) + '"></label>' +
+            '<label>시간 (없어도 돼요)<input type="time" class="in" id="ev-tm" value="' + esc(e ? e.time || '' : '') + '"></label></div>' +
+            '<label class="ev-one">끝나는 날 (며칠 이어질 때만)<input type="date" class="in" id="ev-e" value="' + esc(e ? e.end || '' : '') + '"></label>' +
+            '<textarea class="in" id="ev-m" placeholder="메모" style="margin-top:8px">' + esc(e ? e.memo || '' : '') + '</textarea>', btns);
+        if (!v) return;
+        if (v === 'del') {
+            if (!(await confirmBox('이 일정을 지울까요?', '삭제'))) return;
+            try { adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) { d.events = (d.events || []).filter(function (x) { return x.id !== id; }); }, '일정 삭제')); toast('일정을 지웠어요'); }
+            catch (err) { toast(errText(err)); }
+            return;
+        }
+        if (!v.title) { toast('제목을 써 주세요'); return; }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v.date)) { toast('날짜를 골라 주세요'); return; }
+        var nid = id || uid('ev');
+        try {
+            adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+                d.events = d.events || [];
+                var x = d.events.filter(function (y) { return y.id === nid; })[0];
+                if (!x) { x = { id: nid, from: 'me', at: stamp() }; d.events.push(x); }
+                x.title = v.title; x.who = v.who; x.date = v.date;
+                if (v.end && v.end > v.date) x.end = v.end; else delete x.end;
+                if (v.time) x.time = v.time; else delete x.time;
+                if (v.memo) x.memo = v.memo; else delete x.memo;
+            }, id ? '일정 고치기' : '일정 추가'));
+        } catch (err) { toast('저장 못 했어요: ' + errText(err), 3500); return; }
+        S.cal.sel = v.date; S.cal.y = +v.date.slice(0, 4); S.cal.m = +v.date.slice(5, 7); renderCal();
     }
 
     // ---------------------------------------------------------------- 탭
@@ -1722,9 +1888,17 @@
                 var cap = key[0].toUpperCase() + key.slice(1);
                 var nI = await pick(kImage(g('TabBarStyle-Main', '-ios-' + key + '-normal-icon-image')), 'maintabIco' + cap);
                 if (!nI) continue;
-                icons[tab] = { n: nI, on: await pick(kImage(g('TabBarStyle-Main', '-ios-' + key + '-selected-icon-image')), 'maintabIco' + cap + 'Selected') };
+                icons[tab] = { n: nI, key: key, on: await pick(kImage(g('TabBarStyle-Main', '-ios-' + key + '-selected-icon-image')), 'maintabIco' + cap + 'Selected') };
                 break;
             }
+        }
+        var usedKey = {}, extra = [];                    // 탭에 안 쓴 아이콘 → 채팅방 메뉴 위쪽 버튼용
+        Object.keys(icons).forEach(function (tb) { usedKey[icons[tb].key] = 1; });
+        for (var xk of ['find', 'openchat', 'browse', 'shopping', 'view', 'now', 'calls', 'friends', 'chats', 'more']) {
+            if (usedKey[xk] || extra.length >= 3) continue;
+            var xc = xk[0].toUpperCase() + xk.slice(1);
+            var xI = await pick(kImage(g('TabBarStyle-Main', '-ios-' + xk + '-normal-icon-image')), 'maintabIco' + xc);
+            if (xI) extra.push(xI);
         }
         total = (bg ? 1 : 0) + Object.keys(sides).reduce(function (a, k) { return a + 1 + (sides[k].i2 ? 1 : 0); }, 0) +
             Object.keys(icons).reduce(function (a, k) { return a + 1 + (icons[k].on ? 1 : 0); }, 0);
@@ -1784,6 +1958,7 @@
             t.iconImg[tb] = await put(icons[tb].n, 'icon', 192);
             if (icons[tb].on) t.iconImgOn[tb] = await put(icons[tb].on, 'icon', 192);
         }
+        for (var xi = 0; xi < extra.length; xi++) t.iconImg['m' + (xi + 1)] = await put(extra[xi], 'icon', 192);
         var keep = Theme.clean(t);
         var ok = await saveTheme(function (d) { d.mine = (d.mine || []).concat([keep]); d.use = keep.id; }, '카톡 테마 가져오기');
         if (!ok) throw new Error('테마를 저장하지 못했어요');
@@ -2336,6 +2511,8 @@
             var id = row.dataset.row; if (S.sel[id]) delete S.sel[id]; else S.sel[id] = 1; markSel();
         }, true);
         log.addEventListener('click', function (e) {
+            var eg = e.target.closest('[data-evgo]');
+            if (eg && !S.picking) { var ev = (S.chat.events || []).filter(function (x) { return x.id === eg.dataset.evgo; })[0]; openCal(ev ? ev.date : null); return; }
             if (e.target.closest('#more')) { S.shown += 200; renderChat(); return; }
             if (e.target.closest('[data-retry]')) { var row = e.target.closest('[data-row]'); if (row) { S.failed = {}; renderChat(); kick(); } return; }
             var pic = e.target.closest('.pic img'); if (pic && pic.src) { var v = $('#viewer'); $('img', v).src = pic.src; v.classList.remove('hidden'); return; }
@@ -2357,11 +2534,12 @@
             var b = e.target.closest('[data-cm]'); if (!b) return;
             var k = b.dataset.cm;
             if (k === 'back') return closeChatMenu();
-            if (k === 'sub') { S.lang = S.lang === 'ko' ? 'ja' : 'ko'; localStorage.setItem('sub_lang', S.lang); renderChatMenu(); renderChat(); renderLetters(); if (S.letterOpen) renderLetter(); toast(S.lang === 'ko' ? '자막: 한국어' : '자막: 일본어 원문 + 해석'); return; }
+            if (k === 'sub') { S.lang = S.lang === 'ko' ? 'ja' : 'ko'; localStorage.setItem('sub_lang', S.lang); renderChatMenu(); $$('#cmenu img[data-cmi]').forEach(function (img) { assetURL(img.dataset.cmi, img.dataset.mime).then(function (u) { if (u) img.src = u; }); }); renderChat(); renderLetters(); if (S.letterOpen) renderLetter(); toast(S.lang === 'ko' ? '자막: 한국어' : '자막: 일본어 원문 + 해석'); return; }
             closeChatMenu(true);
             if (k === 'reload') { reloadChat(); toast('새로 읽었어요'); }
             else if (k === 'favs') openFavs();
             else if (k === 'notes') openNotes();
+            else if (k === 'cal') openCal();
             else if (k === 'pick') startPick();
             else if (k === 'reset') resetChat();
             else { S.setPage = k === 'settings' ? null : k; stampOpen = null; go('settings'); renderSettings(); }

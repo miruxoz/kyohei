@@ -26,6 +26,7 @@ def message(mode, patch, cfg, preview):
             return None
         if not preview:
             return name, '새 메시지가 왔어요', 'chat'
+        rows = [r for r in rows if r.get('kind') != 'event'] or rows
         lines = ['🧸 스탬프' if r.get('stamp') else '📷 사진' if PHOTO.fullmatch(r.get('text') or '') else r.get('tr') or r.get('text') or '' for r in rows]
         return name, clip('\n'.join(lines), 140), 'chat'
     if mode == 'letter' and patch.get('letter'):

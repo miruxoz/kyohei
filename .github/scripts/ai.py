@@ -21,7 +21,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -128,6 +128,7 @@ DEFAULTS = {
     'max_chat_replies_per_day': 60,
     'max_letter_replies': 5,
     'max_note_replies': 5,
+    'anniv': '',
     'memory_every': 40,
     'memory_chars': 600,
     'history': 30,
@@ -344,6 +345,7 @@ def load_store():
     s.setdefault('chat', [])
     s.setdefault('letters', {})
     s.setdefault('notes', [])
+    s.setdefault('events', [])
     s.setdefault('memory', {'summary': '', 'upto': ''})
     OOC[:] = [m.strip() for r in s['chat'] if r.get('from') == 'me'
               for m in OOC_RE.findall(str(r.get('text') or '')) if m.strip()]
@@ -497,6 +499,87 @@ def note_patch(found, at, model):
     return [{'title': t, 'body': b, 'at': at, 'model': model} for t, b in found]
 
 
+EVENT_MARK = re.compile(r'\s*\[\[\s*일정\s*[:：]\s*([^|｜\]\n]+?)\s*[|｜]\s*([^|｜\]\n]+?)\s*(?:[|｜]\s*([^\]\n]*?)\s*)?\]\]')
+EVENT_DAY = re.compile(r'(\d{4})-(\d{1,2})-(\d{1,2})(?:\s*~\s*(\d{4})-(\d{1,2})-(\d{1,2}))?(?:\s+(\d{1,2}):(\d{2}))?')
+EVENT_RULE = ('- 대화 중에 날짜가 정해진 약속·계획이 생기거나, 네 일정(경기·캠프·원정·훈련 등)이나 {user}의 일정(시험·여행 등)이 나오면 '
+              '캘린더에 넣을 수 있어: 답 맨 마지막 줄에 [[일정: YYYY-MM-DD | 제목 | 종류]]. '
+              '종류는 둘(같이 하는 일) / 나(네 일정) / {user}({user} 일정) 중 하나. 시간이 정해졌으면 날짜 뒤에 HH:MM, '
+              '며칠 이어지면 YYYY-MM-DD~YYYY-MM-DD. 아래 일정에 이미 있는 건 다시 넣지 마. 날짜가 확실할 때만.')
+EV_KIND = {'둘': 'us', '우리': 'us', '나': 'ai', '쿄헤이': 'ai'}
+
+
+def take_events(text, cfg):
+    """[[일정: 날짜 | 제목 | 종류]] 를 떼어 냄 → (남은 글, [일정])"""
+    out = []
+    for d, title, kind in EVENT_MARK.findall(text):
+        m = EVENT_DAY.search(d)
+        if not m or not title.strip():
+            continue
+        try:
+            day = date(int(m[1]), int(m[2]), int(m[3])).isoformat()
+            end = date(int(m[4]), int(m[5]), int(m[6])).isoformat() if m[4] else ''
+        except ValueError:
+            continue
+        k = (kind or '').strip()
+        ev = {'date': day, 'title': clip(title.strip(), 40),
+              'who': EV_KIND.get(k) or ('me' if k and (k == C(cfg, 'user_name') or k in ('너', '세이')) else 'us')}
+        if end and end > day:
+            ev['end'] = end
+        if m[7]:
+            ev['time'] = f'{int(m[7]):02d}:{m[8]}'
+        out.append(ev)
+    return EVENT_MARK.sub('', text), out[:3]
+
+
+def anniv_line(cfg):
+    a = str(C(cfg, 'anniv') or '')
+    try:
+        n = (now().date() - date.fromisoformat(a)).days + 1
+    except ValueError:
+        return ''
+    return f"오늘은 {C(cfg, 'user_name')}와(과) 사귄 지 {n}일째 (D+{n}).\n" if n > 0 else ''
+
+
+def events_ctx(store, cfg):
+    today = now().date()
+    till = (today + timedelta(days=14)).isoformat()
+    t0 = today.isoformat()
+    who_l = {'us': '둘', 'ai': '네 일정', 'me': C(cfg, 'user_name') + ' 일정'}
+    evs = sorted((e for e in store.get('events') or [] if (e.get('end') or e.get('date') or '') >= t0 and (e.get('date') or '') <= till),
+                 key=lambda e: (e.get('date') or '', e.get('time') or ''))
+    lines = [f"- {e['date'][5:]}{'~' + e['end'][5:] if e.get('end') else ''}{' ' + e['time'] if e.get('time') else ''} "
+             f"[{who_l.get(e.get('who'), '둘')}] {e.get('title') or ''}" for e in evs[:20]]
+    try:
+        start = date.fromisoformat(str(C(cfg, 'anniv') or ''))
+        for k in [100 * i for i in range(1, 31)]:
+            d = start + timedelta(days=k - 1)
+            if t0 <= d.isoformat() <= till:
+                lines.append(f'- {d.isoformat()[5:]} 사귄 지 {k}일')
+        for y in range(1, 11):
+            d = start.replace(year=start.year + y)
+            if t0 <= d.isoformat() <= till:
+                lines.append(f'- {d.isoformat()[5:]} {y}주년')
+    except ValueError:
+        pass
+    return fix_josa(anniv_line(cfg)) + ('\n'.join(lines) or '(앞으로 2주 일정 없음)')
+
+
+def event_patch(store, cfg, evs, at, model):
+    """일정 + 채팅방에 띄울 '📅 일정 추가' 줄"""
+    have = {(e.get('date'), re.sub(r'\s+', '', e.get('title') or '')) for e in store.get('events') or []}
+    adds, rows = [], []
+    for e in evs:
+        if (e['date'], re.sub(r'\s+', '', e['title'])) in have:
+            continue
+        e = dict(e, id=new_id('ev'), from_='ai', at=at, model=model)
+        e['from'] = e.pop('from_')
+        adds.append(e)
+        md = f"{int(e['date'][5:7])}/{int(e['date'][8:10])}"
+        rows.append({'id': new_id('a'), 'from': 'ai', 'kind': 'event', 'ev': e['id'], 'at': at, 'model': model,
+                     'text': f"📅 일정 추가: {md}{' ' + e['time'] if e.get('time') else ''} {e['title']}"})
+    return adds, rows
+
+
 def cur_status(store, cfg):
     st = store.get('status') or {}
     if st.get('text') and (not cfg.get('ai_status') or str(st.get('at') or '') > str(cfg.get('ai_status_at') or '')):
@@ -631,6 +714,7 @@ def make_chat(store, cfg):
               f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
               f"# 최근 편지\n{clip((store['letters'].get(max(store['letters'] or [''])) or {}).get('body'), 400) or '(없음)'}\n\n"
               f"# 노트장\n{notes_ctx(store, cfg)}\n\n"
+              f"# 일정 (오늘부터 2주)\n{events_ctx(store, cfg)}\n\n"
               f"# 대화 (마지막이 방금 온 메시지)\n{history(store, cfg)}\n\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
@@ -638,6 +722,7 @@ def make_chat(store, cfg):
               f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
               f"{names(cfg, SLEEP_RULE)}\n"
               f"{names(cfg, NOTE_RULE)}\n"
+              f"{names(cfg, EVENT_RULE)}\n"
               f"{stamp_rule(cfg, stamps)}"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     if imgs:
@@ -646,9 +731,13 @@ def make_chat(store, cfg):
                          think_level=think(cfg, 'chat'), images=imgs, wait=60)   # 메시지는 1분 넘게 붙잡고 있지 않음
     text, status, sleep = take_tags(text)
     text, found = take_notes(text)
+    text, evs = take_events(text, cfg)
     at = stamp()
     patch = {'chat': make_rows(cfg, text, at, model, stamps),
              'answered_upto': max(r['at'] for r in pending)}
+    if evs:
+        patch['events_add'], ev_rows = event_patch(store, cfg, evs, at, model)
+        patch['chat'] += ev_rows
     if found:
         patch['notes_add'] = note_patch(found, at, model)
     if status:
@@ -731,6 +820,7 @@ def make_nudge(store, cfg, force=False):
                         f"이번엔 네가 먼저 {u}에게 말을 걸어 (같이 있으면 옆에서, 떨어져 있으면 메시지로).\n\n")) +
               f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
               f"# 노트장\n{notes_ctx(store, cfg)}\n\n"
+              f"# 일정 (오늘부터 2주 · 오늘이나 내일 일정이 있으면 그 얘기도 좋아)\n{events_ctx(store, cfg)}\n\n"
               f"# 대화 (마지막이 가장 최근)\n{history(store, cfg)}\n\n"
               f"# 이번에 보낼 것\n{names(cfg, what)}\n\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
@@ -738,14 +828,19 @@ def make_nudge(store, cfg, force=False):
               f"{tr_rule(cfg)}\n"
               f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
               f"{names(cfg, NOTE_RULE)}\n"
+              f"{names(cfg, EVENT_RULE)}\n"
               f"{stamp_rule(cfg, stamps)}"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
                          think_level=think(cfg, 'chat'), wait=60)
     text, status, _ = take_tags(text)
     text, found = take_notes(text)
+    text, evs = take_events(text, cfg)
     at = stamp()
     patch = {'chat': make_rows(cfg, text, at, model, stamps, {'kind': kind})}
+    if evs:
+        patch['events_add'], ev_rows = event_patch(store, cfg, evs, at, model)
+        patch['chat'] += ev_rows
     if found:
         patch['notes_add'] = note_patch(found, at, model)
     if status:
@@ -767,6 +862,7 @@ def make_letter(store, cfg, day, force):
     prev = sorted(k for k in store['letters'] if k < day)[-1:]
     prompt = (f"오늘은 {date_label(day)}. 하루를 마무리하며 {u}에게 오늘의 편지를 써 줘.\n\n"
               f"# 기억\n{memory(store)}\n\n"
+              f"# 일정\n{events_ctx(store, cfg)}\n\n"
               f"# 지난 편지 (같은 말 되풀이하지 않기)\n{''.join(clip(store['letters'][k]['body'], 500) for k in prev) or '(없음)'}\n\n"
               f"# 오늘 주고받은 메시지\n{history(store, cfg, n=40, days=1) or '(없음)'}\n\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'letter', '손편지. 500~900자. 오늘 나눈 이야기를 떠올리며.'))}\n{names(cfg, LETTER_TR)}\n- 편지 본문만 출력.")
@@ -834,6 +930,7 @@ def make_note(store, cfg, nid):
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
     text, _, _ = take_tags(text)
     text, _ = take_notes(text)
+    text = EVENT_MARK.sub('', text)
     text = TR_MARK.sub('', re.sub(r'\*[^*\n]+\*', '', text)).strip()
     if not text:
         return None
@@ -919,6 +1016,11 @@ def apply(store, patch):
         else:
             notes.append({'id': new_id('n'), 'from': 'ai', 'title': a['title'], 'body': a['body'],
                           'at': a['at'], 'upd': a['at'], 'model': a.get('model'), 'comments': []})
+    evs = store.setdefault('events', [])
+    have = {e.get('id') for e in evs}
+    for e in patch.get('events_add') or []:
+        if e['id'] not in have:
+            evs.append(e)
     nc = patch.get('note_comment')
     if nc:
         n = next((x for x in notes if x.get('id') == nc['note']), None)
