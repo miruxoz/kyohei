@@ -215,8 +215,27 @@ def api_keys():
     return out
 
 
+BUDGET = int(os.environ.get('AI_BUDGET') or 240)   # 전체 기다리는 시간(초). 넘으면 바로 실패로 끝냄
+
+
+def explain(raw):
+    """에러 본문(JSON)에서 이유와 한도 숫자만 뽑음. 키·대화 내용은 안 담김"""
+    try:
+        err = json.loads(raw).get('error') or {}
+    except Exception:
+        return re.sub(r'AIza[\w-]{20,}', '***', raw[:700])
+    out = [str(err.get('status') or ''), str(err.get('message') or '')[:700]]
+    for d in err.get('details') or []:
+        for v in d.get('violations') or []:
+            q = ' '.join(f'{k}={v[k]}' for k in ('quotaId', 'quotaMetric', 'quotaValue') if v.get(k))
+            if q: out.append(f'[한도 {q}]')
+        if d.get('retryDelay'): out.append(f'[다시 시도까지 {d["retryDelay"]}]')
+        if d.get('reason'): out.append(f'[{d["reason"]}]')
+    return re.sub(r'AIza[\w-]{20,}', '***', ' '.join(x for x in out if x))
+
+
 def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_level='high', images=None):
-    """위 모델부터 써 봄. 한도(429)면 다음 키, 모델 이름이 틀렸거나(404) 막히면 다음 모델"""
+    """위 모델부터 써 봄. 한도(429)면 바로 다음 키, 모델 이름이 틀렸거나(404) 막히면 다음 모델. 전체 BUDGET 초 넘으면 끝"""
     if os.environ.get('AI_MOCK'):       # 테스트용: 실제 호출 없이
         return os.environ['AI_MOCK'], 'mock'
     keys = api_keys()
@@ -227,6 +246,12 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
         'safetySettings': SAFETY,
     }
     errors = []
+    deadline = time.time() + BUDGET
+
+    def note(line):
+        errors.append(line)
+        print('[실패] ' + line)
+
     for model in model_list:
         skip = False
         body['generationConfig'].pop('thinkingConfig', None)
@@ -238,24 +263,27 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
             if (name, model) in SPENT:
                 continue
             for attempt in range(3):
+                left = deadline - time.time()
+                if left < 15:
+                    sys.exit('AI 호출 실패 (시간 초과로 그만둠)\n' + '\n'.join(errors))
                 req = urllib.request.Request(
                     URLS[prov].format(model),
                     data=json.dumps(body).encode(), method='POST',
                     headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
                 try:
-                    with urllib.request.urlopen(req, timeout=180) as r:
+                    with urllib.request.urlopen(req, timeout=min(150, left)) as r:
                         data = json.load(r)
                     cand = (data.get('candidates') or [{}])[0]
                     text = ''.join(p.get('text', '') for p in (cand.get('content') or {}).get('parts') or [] if not p.get('thought')).strip()
                     if text:
                         print(f'[모델] {model} · {name}')
                         return text, model
-                    errors.append(f'{model} · {name}: 빈 응답 ({cand.get("finishReason") or data.get("promptFeedback")})')
+                    note(f'{model} · {name}: 빈 응답 ({cand.get("finishReason") or data.get("promptFeedback")})')
                     skip = True
                     break
                 except urllib.error.HTTPError as e:
-                    msg = e.read().decode(errors='replace')[:300]
-                    errors.append(f'{model} · {name}: HTTP {e.code} {msg}')
+                    msg = explain(e.read().decode(errors='replace'))
+                    note(f'{model} · {name}: HTTP {e.code} {msg}')
                     if e.code == 400 and 'thinkingConfig' in body['generationConfig'] and 'think' in msg.lower():
                         del body['generationConfig']['thinkingConfig']      # 이 모델은 thinkingLevel 을 모름 → 빼고 다시
                         NO_THINK.add(model)
@@ -266,15 +294,11 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                     if e.code in (400, 404):         # 이 서비스에선 안 되는 모델 → 같은 서비스 키는 건너뜀
                         SPENT.update((n, model) for n, _, p in keys if p == prov)
                         break
-                    if e.code == 429:
-                        if attempt == 0 and 'per day' not in msg.lower() and 'PerDay' not in msg:
-                            time.sleep(20)          # 분당 한도 → 잠깐 쉬고 한 번 더
-                            continue
+                    if e.code == 429:                # 한도 → 기다리지 않고 바로 다음 키
                         SPENT.add((name, model))
-                        print(f'[한도] {name} · {model} → 다음 키')
                         break
                     if e.code in (500, 503) and attempt == 0:
-                        time.sleep(8)
+                        time.sleep(3)
                         continue
                     if e.code in (500, 503):
                         skip = True
@@ -282,8 +306,9 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                     if e.code in (401, 403):
                         SPENT.add((name, model))
                     break
-                except Exception as e:
-                    errors.append(f'{model} · {name}: {type(e).__name__}')
+                except Exception as e:           # 시간 초과 등 → 같은 서비스 키로 이 모델은 다시 안 기다림
+                    note(f'{model} · {name}: {type(e).__name__} {str(e)[:200]}')
+                    SPENT.update((n, model) for n, _, p in keys if p == prov)
                     break
     sys.exit('AI 호출 실패\n' + '\n'.join(errors))
 
