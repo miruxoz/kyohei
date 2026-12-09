@@ -456,6 +456,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 /* ---------------------------------------------------------------- 스탬프 */
 .bub.stamp, [data-bubble] .bub.stamp { padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; min-width: 0 !important; min-height: 0 !important; max-width: none; margin: 2px 0; }
 [data-bubble="image"] .bub.stamp::after, .bub.stamp::before { display: none !important; }
+[data-bubble="image"] .row.ai .bub.stamp { margin-left: var(--kb-ai-edge, 0px); }      /* 말풍선 테두리 줄에 맞추기 */
+[data-bubble="image"] .row.me .bub.stamp { margin-right: var(--kb-me-edge, 0px); }
 .stamp-img { display: block; width: 136px; height: 136px; object-fit: contain; -webkit-user-drag: none; }
 img[data-stamp]:not([src]) { visibility: hidden; }
 #app.stamping #tabs { display: none; }
@@ -528,3 +530,14 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .bub.dual .tr-sep { display: block; height: 1px; margin: 6px 0 5px; background: currentColor; opacity: .18; }
 .bub.dual .tr-ko { display: block; font-size: .86em; opacity: .7; }
 @media (prefers-reduced-motion: reduce) { .cmenu.out, .cmenu.push-in { animation: none; } }
+
+/* 대화 골라서 지우기 · 초기화 */
+.cm-danger .ml, .cm-danger .mi { color: #d9534f; }
+#app.picking #composer, #app.picking #tabs { display: none; }
+#app.picking .row { cursor: pointer; border-radius: 12px; transition: background-color .15s; }
+#app.picking .row.sel { background-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.selbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 12px calc(var(--safe-b) + 10px); background: var(--bar); border-top: 1px solid var(--sep); }
+.selbar.hidden { display: none; }
+.selbar .sel-t { flex: 1; text-align: center; font-size: 13px; color: var(--sub); }
+.selbar .btn { flex: none; }
+.ck-row { display: flex; align-items: center; gap: 8px; font-size: 14px; }

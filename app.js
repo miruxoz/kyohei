@@ -22,7 +22,7 @@
         chat: EMPTY(), conf: {}, draft: {}, theme: { use: 'candy', dark: 'night', mine: [], emoji: [] }, push: null,
         tab: 'chat', shown: 200, running: false, again: false, timer: null, saving: [], failed: {}, letterBusy: {},
         lang: localStorage.getItem('sub_lang') === 'ja' ? 'ja' : 'ko',
-        letterOpen: null, setPage: null, loaded: false, stamps: { packs: [] }, hide: {}, revealT: null, lastType: 0
+        letterOpen: null, setPage: null, loaded: false, stamps: { packs: [] }, hide: {}, revealT: null, lastType: 0, picking: false, sel: {}
     };
 
     // ---------------------------------------------------------------- 작은 도구
@@ -68,6 +68,8 @@
         stamps: '<circle cx="12" cy="12" r="8.5"/><path d="M8.8 14.2c.8 1.2 1.9 1.8 3.2 1.8s2.4-.6 3.2-1.8"/><path d="M9.3 9.8v.6M14.7 9.8v.6"/>',
         sub: '<path d="M4 6.5h9M8.5 4.5v2M6 6.5c.4 2.6 2.4 4.6 5 5.5M11 6.5c-.6 3-2.8 5.3-6 6.5"/><path d="M13 20l3.5-8 3.5 8M14.2 17.3h4.6"/>',
         reload: '<path d="M19 12.5a7 7 0 1 1-2.1-5.6"/><path d="M19.5 4v4.5H15"/>',
+        check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+        trash: '<path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.9 12.2a1 1 0 0 0 1 .8h7.2a1 1 0 0 0 1-.8L17.5 7M10.3 10.5v6M13.7 10.5v6"/>',
         heart: '<path d="M12 19.5s-7.5-4.6-7.5-10A4 4 0 0 1 12 7.3a4 4 0 0 1 7.5 2.2c0 5.4-7.5 10-7.5 10z"/>',
         gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5l1.6 2.3 2.7-.7.6 2.7 2.6 1-1 2.6 1.6 2.3-2.3 1.6.1 2.8-2.8.3-1.3 2.5L12 20l-2.5 1.2-1.3-2.5-2.8-.3.1-2.8-2.3-1.6L4.8 11.4l-1-2.6 2.6-1 .6-2.7 2.7.7z"/>',
         book: '<path d="M4.5 5.5c2.6-.9 5.1-.6 7.5 1v13c-2.4-1.6-4.9-1.9-7.5-1z"/><path d="M19.5 5.5c-2.6-.9-5.1-.6-7.5 1v13c2.4-1.6 4.9-1.9 7.5-1z"/>'
@@ -709,7 +711,8 @@
             var id = el.dataset.row;
             if (S.seen && !S.seen[id]) el.classList.add('pop');
         });
-        if (rows.length) { S.seen = S.seen || {}; rows.forEach(function (r) { S.seen[r.id] = 1; }); }   // 숨겨 둔 말풍선은 나올 때 톡
+        if (rows.length) { S.seen = S.seen || {}; rows.forEach(function (r) { S.seen[r.id] = 1; }); }
+        if (S.picking) markSel();   // 숨겨 둔 말풍선은 나올 때 톡
         loadPics(log);
         if (wasBottom) toBottom(); else log.scrollTop = log.scrollHeight - fromBottom;
         renderTop();
@@ -883,7 +886,10 @@
             '<div class="menu cm-list">' +
             [['favs', 'heart', '하트 모아 보기'], ['archive', 'archive', '지난 대화'], ['settings', 'gear', '설정']].map(function (x) {
                 return '<button type="button" data-cm="' + x[0] + '"><span class="mi">' + ico(x[1]) + '</span><span class="ml">' + x[2] + '</span><span class="mc">' + ico('chev') + '</span></button>';
-            }).join('') + '</div>';
+            }).join('') + '</div>' +
+            '<div class="menu cm-list">' +
+            '<button type="button" data-cm="pick"><span class="mi">' + ico('check') + '</span><span class="ml">대화 골라서 지우기</span><span class="mc">' + ico('chev') + '</span></button>' +
+            '<button type="button" data-cm="reset" class="cm-danger"><span class="mi">' + ico('trash') + '</span><span class="ml">대화 초기화</span><span class="mc">' + ico('chev') + '</span></button></div>';
     }
     function openChatMenu() {
         openStampPanel(false); $('#input').blur();
@@ -897,6 +903,53 @@
     }
 
     // ---------------------------------------------------------------- 말풍선 메뉴 (하트 · 수정 · 복사 · 삭제)
+    // ---------------------------------------------------------------- 대화 골라서 지우기 · 대화 초기화
+    function markSel() {
+        $$('[data-row]', log).forEach(function (el) { el.classList.toggle('sel', !!(S.picking && S.sel[el.dataset.row])); });
+        var n = Object.keys(S.sel || {}).length, b = $('#sel-del');
+        if (b) { b.textContent = n ? n + '개 지우기' : '지우기'; b.disabled = !n; }
+    }
+    function startPick() {
+        S.picking = true; S.sel = {};
+        openStampPanel(false); $('#input').blur();
+        var bar = $('#selbar');
+        if (!bar) { bar = document.createElement('div'); bar.id = 'selbar'; bar.className = 'selbar'; $('#composer').after(bar); }
+        bar.innerHTML = '<button type="button" class="btn" id="sel-x">취소</button><span class="sel-t">지울 말풍선을 눌러 고르세요</span><button type="button" class="btn main" id="sel-del" disabled>지우기</button>';
+        bar.classList.remove('hidden');
+        $('#app').classList.add('picking');
+        $('#sel-x').onclick = endPick;
+        $('#sel-del').onclick = async function () {
+            var ids = Object.keys(S.sel); if (!ids.length) return;
+            if (!(await confirmBox('고른 말풍선 ' + ids.length + '개를 지울까요?', '지우기'))) return;
+            var gone = {}; ids.forEach(function (id) { gone[id] = 1; });
+            S.chat.chat = S.chat.chat.filter(function (x) { return !gone[x.id]; });
+            endPick(); renderChat();
+            Core.modifyJSON(CHAT, EMPTY(), function (d) { d.chat = (d.chat || []).filter(function (x) { return !gone[x.id]; }); }, '골라서 삭제')
+                .then(function (d) { adopt(d); renderChat(); toast(ids.length + '개 지웠어요'); }).catch(function (e) { toast(errText(e)); reloadChat(true); });
+        };
+        markSel();
+    }
+    function endPick() {
+        S.picking = false; S.sel = {};
+        var bar = $('#selbar'); if (bar) bar.classList.add('hidden');
+        $('#app').classList.remove('picking'); markSel();
+    }
+    async function resetChat() {
+        var ok = await modal('<div class="f-t">대화 초기화</div><div class="hint" style="margin:6px 0 12px">지금 채팅방의 메시지가 <b>전부</b> 지워지고 되돌릴 수 없어요. 편지와 지난 대화(보관함)는 그대로 남아요.</div>' +
+            '<label class="ck-row"><input type="checkbox" id="rs-mem"> ' + esc(shortAi()) + '의 기억(요약)도 같이 지우기</label>' +
+            '<div class="hint" style="margin:12px 0 6px">지우려면 아래 칸에 <b>초기화</b>라고 써 주세요.</div><input type="text" class="in" id="rs-in" placeholder="초기화" autocomplete="off">',
+            [{ label: '취소', value: null }, { label: '초기화', cls: 'main', value: function (m) { return { word: $('#rs-in', m).value.trim(), mem: $('#rs-mem', m).checked }; } }]);
+        if (!ok) return;
+        if (ok.word !== '초기화') { toast('「초기화」라고 정확히 써야 지워져요', 2500); return; }
+        try {
+            adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+                d.chat = []; d.answered_upto = ''; delete d.sleep_at;
+                if (ok.mem) d.memory = { summary: '', upto: '' };
+            }, '대화 초기화'));
+            S.seen = {}; S.hide = {}; renderChat(true); toast('대화를 초기화했어요');
+        } catch (e) { toast('못 지웠어요: ' + errText(e), 3500); }
+    }
+
     function findRow(id) { return (S.chat.chat || []).filter(function (r) { return r.id === id; })[0]; }
     function patchRow(id, fn, msg) {
         var r = findRow(id); if (r) fn(r); renderChat();
@@ -905,6 +958,7 @@
         }, msg).then(function (d) { adopt(d); renderChat(); }).catch(function (e) { toast(errText(e)); reloadChat(true); });
     }
     function bubbleMenu(el) {
+        if (S.picking) return;
         var r = findRow(el.dataset.id); if (!r || r._pending) return;
         sheet(r.stamp ? '스탬프 · ' + r.stamp.mean : stripOOC(r.text) || (r.img ? '사진' : 'OOC'), [
             { label: r.fav ? '♡ 하트 빼기' : '♥ 하트', fn: function () { patchRow(r.id, function (x) { if (x.fav) delete x.fav; else x.fav = true; }, '하트'); } },
@@ -2103,6 +2157,12 @@
             if (log.scrollTop < 60 && (S.chat.chat || []).length > S.shown) { S.shown += 200; renderChat(); }
         });
         var lastTap = { id: '', t: 0 };
+        log.addEventListener('click', function (e) {           // 골라서 지우기: 말풍선 줄을 누르면 골라짐
+            if (!S.picking || e.target.closest('#more')) return;
+            var row = e.target.closest('[data-row]'); if (!row) return;
+            e.stopPropagation(); e.preventDefault();
+            var id = row.dataset.row; if (S.sel[id]) delete S.sel[id]; else S.sel[id] = 1; markSel();
+        }, true);
         log.addEventListener('click', function (e) {
             if (e.target.closest('#more')) { S.shown += 200; renderChat(); return; }
             if (e.target.closest('[data-retry]')) { var row = e.target.closest('[data-row]'); if (row) { S.failed = {}; renderChat(); kick(); } return; }
@@ -2129,6 +2189,8 @@
             closeChatMenu(true);
             if (k === 'reload') { reloadChat(); toast('새로 읽었어요'); }
             else if (k === 'favs') openFavs();
+            else if (k === 'pick') startPick();
+            else if (k === 'reset') resetChat();
             else { S.setPage = k === 'settings' ? null : k; stampOpen = null; go('settings'); renderSettings(); }
         };
         $('#who').onclick = function () { S.setPage = 'profile'; go('settings'); };

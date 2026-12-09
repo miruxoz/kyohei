@@ -244,6 +244,26 @@
     function measure(url) {
         return new Promise(function (r) { var im = new Image(); im.onload = function () { r([im.naturalWidth, im.naturalHeight]); }; im.onerror = function () { r(null); }; im.src = url; });
     }
+    // 말풍선 그림에서 눈에 보이는 테두리가 시작하는 곳 (투명한 여백 폭, 포인트) → 스탬프를 말풍선 줄에 맞추려고
+    function edge(url, s, fromRight) {
+        return new Promise(function (r) {
+            var im = new Image();
+            im.onload = function () {
+                try {
+                    var w = im.naturalWidth, h = im.naturalHeight, c = document.createElement('canvas');
+                    c.width = w; c.height = h; var ctx = c.getContext('2d'); ctx.drawImage(im, 0, 0);
+                    var d = ctx.getImageData(0, Math.floor(h / 2), w, 1).data;
+                    for (var i = 0; i < w; i++) {
+                        var x = fromRight ? w - 1 - i : i;
+                        if (d[x * 4 + 3] > 60) return r(Math.min(30, i / (s || 2)));
+                    }
+                    r(0);
+                } catch (e) { r(0); }
+            };
+            im.onerror = function () { r(0); };
+            im.src = url;
+        });
+    }
     // 02 숫자: 저장돼 있으면 그대로, 옛날에 가져온 테마면 그림 크기를 재서 가운데를 늘림
     async function second(x, url) {
         if (x.w2 != null) return bubbleVars(x.w2, x.h2, x.sx2, x.sy2, x.s2, x.pad2);
@@ -312,6 +332,7 @@
                     st.setProperty(k + 'img1', 'url("' + urls[i][0] + '")');
                     st.setProperty(k + 'img2', 'url("' + urls[i][1] + '")');
                     Object.keys(v1).forEach(function (n) { st.setProperty(k + n, v1[n]); st.setProperty(k + n + '2', v2[n]); });
+                    st.setProperty(k + 'edge', (await edge(urls[i][1], x.s2 || x.s, sides[i][0] === 'me')) + 'px');
                 }
                 root.dataset.bubble = 'image';
             }).catch(function () {});
