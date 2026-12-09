@@ -712,6 +712,10 @@ def make_nudge(store, cfg, force=False):
 
 
 # ---------------------------------------------------------------- 편지 · 답글
+LETTER_TR = ('- 일본어로 쓴 문단마다 그 문단 바로 다음 줄에 [[해석: 그 문단의 한국어 해석]]을 붙여. '
+             '해석에도 원문의 이모지와 카오모지를 그대로 붙이고, 위의 한국어 말투 규칙을 지켜.')
+
+
 def make_letter(store, cfg, day, force):
     if day in store['letters'] and not force:
         print('오늘 편지는 이미 있어요.')
@@ -722,7 +726,7 @@ def make_letter(store, cfg, day, force):
               f"# 기억\n{memory(store)}\n\n"
               f"# 지난 편지 (같은 말 되풀이하지 않기)\n{''.join(clip(store['letters'][k]['body'], 500) for k in prev) or '(없음)'}\n\n"
               f"# 오늘 주고받은 메시지\n{history(store, cfg, n=40, days=1) or '(없음)'}\n\n"
-              f"# 쓰는 법\n{names(cfg, P(cfg, 'letter', '손편지. 500~900자. 오늘 나눈 이야기를 떠올리며.'))}\n- 편지 본문만 출력.")
+              f"# 쓰는 법\n{names(cfg, P(cfg, 'letter', '손편지. 500~900자. 오늘 나눈 이야기를 떠올리며.'))}\n{names(cfg, LETTER_TR)}\n- 편지 본문만 출력.")
     body, model = gemini(models(cfg, 'main'), system_prompt(cfg), prompt, max_tokens=8192,
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'letter'))
     body = re.sub(r'\*[^*\n]+\*', '', body).strip()
@@ -747,7 +751,7 @@ def make_reply(store, cfg, day):
     thread = '\n'.join(f"{who(cfg, r)}: {r['text']}" for r in reps)
     prompt = (fix_josa(f"{date_label(day)}에 네가 쓴 편지와, {C(cfg, 'user_name')}이(가) 거기에 단 답장이야. 마지막 답장에 답글을 써.\n\n") +
               f"# 네 편지\n{lt['body']}\n\n# 답장\n{thread}\n\n"
-              f"# 쓰는 법\n{names(cfg, P(cfg, 'reply', '짧은 추신. 2~5문장.'))}\n- 본문만.")
+              f"# 쓰는 법\n{names(cfg, P(cfg, 'reply', '짧은 추신. 2~5문장.'))}\n{names(cfg, LETTER_TR)}\n- 본문만.")
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'letter'))
     text = re.sub(r'\*[^*\n]+\*', '', text).strip()

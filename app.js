@@ -984,6 +984,32 @@
     // ---------------------------------------------------------------- 편지
     function letterList() { return Object.keys(S.chat.letters || {}).sort().reverse(); }
     var lastLetter = null;
+    // 편지 속 [[해석: …]] 나누기 → [{ja, ko}] (해석 없는 부분은 ko 없이)
+    var TR_MARK = /\[\[\s*해석\s*[:：]\s*([\s\S]*?)\]\]/g;
+    function splitTr(body) {
+        var out = [], last = 0, m; body = String(body || ''); TR_MARK.lastIndex = 0;
+        while ((m = TR_MARK.exec(body))) {
+            var ps = body.slice(last, m.index).replace(/^\s*\n|\s+$/g, '').split(/\n\s*\n/);   // 해석은 바로 앞 문단 것
+            ps.slice(0, -1).forEach(function (t) { if (t.trim()) out.push({ ja: t }); });
+            out.push({ ja: ps[ps.length - 1], ko: m[1].trim() });
+            last = TR_MARK.lastIndex;
+        }
+        var rest = body.slice(last).replace(/^\s*\n|\s+$/g, '');
+        if (rest || !out.length) out.push({ ja: rest });
+        return out;
+    }
+    // 지금 자막 설정대로 보이는 글 (가 = 해석만 / あ = 원문만, 복사·미리보기용)
+    function letterPlain(body) {
+        return splitTr(body).map(function (p) { return p.ko != null && S.lang === 'ko' ? trOf({ text: p.ja, tr: p.ko }) : p.ja; }).join('\n\n');
+    }
+    function letterHTML(body) {
+        return splitTr(body).map(function (p) {
+            if (p.ko == null) return fmt(p.ja);
+            var ko = fmt(trOf({ text: p.ja, tr: p.ko }));
+            return S.lang === 'ja' ? fmt(p.ja) + '\n<span class="l-ko">' + ko + '</span>' : ko;
+        }).join('\n\n');
+    }
+
     function renderLetters() {
         var box = $('#letters'), view = $('#letter-view');
         if (S.letterOpen !== lastLetter) play(S.letterOpen ? view : box, S.letterOpen ? 'push-in' : 'pop-in');
@@ -999,7 +1025,7 @@
         keys.forEach(function (k) {
             var lt = S.chat.letters[k], n = (lt.replies || []).length;
             html += '<button type="button" class="letter-item" data-letter="' + esc(k) + '"><span class="ld"><span>' + dayLabel(k) + '</span><span>' +
-                (n ? '답장 ' + n : '') + (k === today ? ' ♡ 오늘' : '') + '</span></span><span class="lp">' + esc(lt.body) + '</span></button>';
+                (n ? '답장 ' + n : '') + (k === today ? ' ♡ 오늘' : '') + '</span></span><span class="lp">' + esc(letterPlain(lt.body)) + '</span></button>';
         });
         box.innerHTML = html;
     }
@@ -1008,9 +1034,16 @@
         if (!lt) { S.letterOpen = null; renderLetters(); return; }
         $('#letter-title').textContent = day.slice(5).replace('-', '/') + ' 편지';
         var reps = lt.replies || [], aiReps = reps.filter(function (r) { return r.from === 'ai'; }).length;
-        var html = '<div class="paper" data-paper="' + esc(day) + '"><div class="pd">' + dayLabel(day) + '</div>' + fmt(lt.body) +
+        var html = '<div class="paper" data-paper="' + esc(day) + '"><div class="pd">' + dayLabel(day) + '</div>' + letterHTML(lt.body) +
             '<div class="ps">— ' + esc(aiName()) + '</div></div><div class="thread">' +
-            rowsHTML(reps.map(function (r) { return Object.assign({}, r, { at: r.at || stamp() }); }), { noDays: true, noRead: true }) + '</div>';
+            rowsHTML(reps.map(function (r) {
+                var o = Object.assign({}, r, { at: r.at || stamp() }), ps = r.from === 'ai' ? splitTr(r.text) : [];
+                if (ps.some(function (p) { return p.ko != null; })) {          // 답글 속 해석 → 채팅처럼 자막
+                    o.text = ps.map(function (p) { return p.ja; }).join('\n');
+                    o.tr = ps.map(function (p) { return p.ko != null ? p.ko : p.ja; }).join('\n');
+                }
+                return o;
+            }), { noDays: true, noRead: true }) + '</div>';
         if (S.letterBusy[day] === 'reply') html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> 답글 쓰는 중…</div>';
         else if (S.letterBusy[day] === 'writing') html += '<div class="wait">편지 다시 쓰는 중…</div>';
         else if (aiReps >= +conf('max_letter_replies')) html += '<div class="thread-end">이 편지의 답글은 여기까지예요</div>';
@@ -1057,7 +1090,7 @@
         var lt = S.chat.letters[day]; if (!lt) return;
         sheet(dayLabel(day) + ' 편지', [
             { label: '↻ 다시 쓰기', fn: async function () { if (await confirmBox('이 편지를 새로 받을까요? 지금 편지와 답장은 사라져요.', '다시 쓰기')) { S.letterOpen = day; askLetter(day, true); } } },
-            { label: '⎘ 복사', fn: function () { copy(lt.body); } },
+            { label: '⎘ 복사', fn: function () { copy(letterPlain(lt.body)); } },
             { label: '✕ 삭제', fn: async function () {
                 if (!(await confirmBox('이 편지를 지울까요?', '삭제'))) return;
                 try {
@@ -2059,7 +2092,7 @@
             var b = e.target.closest('[data-cm]'); if (!b) return;
             var k = b.dataset.cm;
             if (k === 'back') return closeChatMenu();
-            if (k === 'sub') { S.lang = S.lang === 'ko' ? 'ja' : 'ko'; localStorage.setItem('sub_lang', S.lang); renderChatMenu(); renderChat(); toast(S.lang === 'ko' ? '자막: 한국어' : '자막: 일본어 원문 + 해석'); return; }
+            if (k === 'sub') { S.lang = S.lang === 'ko' ? 'ja' : 'ko'; localStorage.setItem('sub_lang', S.lang); renderChatMenu(); renderChat(); renderLetters(); if (S.letterOpen) renderLetter(); toast(S.lang === 'ko' ? '자막: 한국어' : '자막: 일본어 원문 + 해석'); return; }
             closeChatMenu(true);
             if (k === 'reload') { reloadChat(); toast('새로 읽었어요'); }
             else if (k === 'favs') openFavs();
