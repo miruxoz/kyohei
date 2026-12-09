@@ -109,6 +109,7 @@ small { font-size: .78em; }
 .nm { font-size: 12px; margin: 0 0 4px 2px; }
 .line { display: flex; align-items: flex-end; gap: 5px; max-width: 100%; }
 .row.me .line { flex-direction: row-reverse; }
+.tr { align-self: flex-start; max-width: 100%; margin: 4px 0 2px 6px; padding: 4px 9px; font-size: 12px; line-height: 1.5; color: var(--sub); background: var(--panel); border: 1px dashed var(--line); border-radius: 10px; word-break: keep-all; overflow-wrap: anywhere; }
 .meta { flex: none; font-size: 10px; line-height: 1.3; color: var(--sub); white-space: nowrap; padding-bottom: 1px; }
 .row.me .meta { text-align: right; }
 .meta .read { color: var(--text); }

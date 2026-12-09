@@ -20,7 +20,7 @@
 
     var S = {
         chat: EMPTY(), conf: {}, draft: {}, theme: { use: 'candy', dark: 'night', mine: [], emoji: [] }, push: null,
-        tab: 'chat', shown: 200, running: false, again: false, timer: null, saving: [], failed: {}, letterBusy: {},
+        tab: 'chat', shown: 200, running: false, again: false, timer: null, saving: [], failed: {}, openTr: {}, letterBusy: {},
         letterOpen: null, setPage: null, loaded: false
     };
 
@@ -246,7 +246,8 @@
             out.push('<div class="row ' + r.from + (gap ? ' gap' : '') + '" data-row="' + esc(r.id) + '">' +
                 (r.from === 'ai' ? (head ? avatarHTML() : '<span class="av blank"></span>') : '') +
                 '<div class="col">' + (head ? '<div class="nm">' + esc(opts.aiLabel || aiName()) + '</div>' : '') +
-                '<div class="line">' + bubbleHTML(r, { tail: head || (r.from === 'me' && (!prev || prev.from !== 'me')) }) + meta + retry + '</div></div></div>');
+                '<div class="line">' + bubbleHTML(r, { tail: head || (r.from === 'me' && (!prev || prev.from !== 'me')) }) + meta + retry + '</div>' +
+                (r.tr && S.openTr[r.id] ? '<div class="tr">' + esc(r.tr) + '</div>' : '') + '</div></div>');
         });
         return out.join('');
     }
@@ -409,6 +410,10 @@
                 var t = await editBox('말풍선 고치기', r.text || ''); if (t == null) return;
                 patchRow(r.id, function (x) { x.text = t; }, '수정');
             } },
+            r.tr ? { label: S.openTr[r.id] ? 'あ 해석 접기' : 'あ 해석 보기', fn: function () {
+                if (S.openTr[r.id]) delete S.openTr[r.id]; else S.openTr[r.id] = 1;
+                renderChat(); if (S.tab === 'letter') renderLetters();
+            } } : null,
             { label: '⎘ 복사', fn: function () { copy(r.from === 'me' ? stripOOC(r.text) || r.text : r.text); } },
             { label: '✕ 삭제', fn: async function () {
                 if (!(await confirmBox('이 말풍선을 지울까요?', '삭제'))) return;
@@ -416,7 +421,7 @@
                 Core.modifyJSON(CHAT, EMPTY(), function (d) { d.chat = (d.chat || []).filter(function (x) { return x.id !== r.id; }); }, '삭제')
                     .then(function (d) { adopt(d); renderChat(); }).catch(function (e) { toast(errText(e)); reloadChat(true); });
             } }
-        ]);
+        ].filter(Boolean));
     }
 
     // ---------------------------------------------------------------- 검색 · 하트 모아 보기 · 보관함 (겹쳐 뜨는 화면)
@@ -552,6 +557,10 @@
         var lt = S.chat.letters[day]; if (!lt) return;
         sheet(dayLabel(day) + ' 편지', [
             { label: '↻ 다시 쓰기', fn: async function () { if (await confirmBox('이 편지를 새로 받을까요? 지금 편지와 답장은 사라져요.', '다시 쓰기')) { S.letterOpen = day; askLetter(day, true); } } },
+            r.tr ? { label: S.openTr[r.id] ? 'あ 해석 접기' : 'あ 해석 보기', fn: function () {
+                if (S.openTr[r.id]) delete S.openTr[r.id]; else S.openTr[r.id] = 1;
+                renderChat(); if (S.tab === 'letter') renderLetters();
+            } } : null,
             { label: '⎘ 복사', fn: function () { copy(lt.body); } },
             { label: '✕ 삭제', fn: async function () {
                 if (!(await confirmBox('이 편지를 지울까요?', '삭제'))) return;

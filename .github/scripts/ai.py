@@ -359,7 +359,7 @@ def history(store, cfg, n=None, days=None):
         t = f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: "
         if r.get('img'):
             return t + f"(사진을 보냄{' — 아래 첨부' if r.get('_new') else ''}) {r.get('text') or ''}".rstrip()
-        return t + r['text']
+        return t + r['text'] + (f" [[해석: {r['tr']}]]" if r.get('tr') else '')
     return '\n'.join(line(r) for r in rows)
 
 
@@ -374,12 +374,51 @@ PHOTO_RULE = ('- 아주 가끔(대화 여러 번에 한 번 정도), 상황에 �
 SENT_END = re.compile(r'(?<=[.!?…~])\s+(?=\S)')
 
 
+TR_MARK = re.compile(r'\s*\[\[\s*해석\s*[:：]\s*([^\]]+?)\s*\]\]')
+TR_TOKEN = re.compile(r'\s*⁅(\d+)⁆')
+KANA = re.compile(r'[\u3040-\u30ff]')
+HANGUL = re.compile(r'[가-힣]')
+KAOMOJI = re.compile(r'\([^()\n가-힣]{1,24}\)')          # 한글 낱말이 없는 짧은 괄호 = 카오모지 (*´꒳`*)
+TR_RULE = ('- 일본어로 된 말풍선을 보낼 때는 그 줄 맨 끝에 [[해석: 한국어 해석]]을 붙여. '
+           '이 표시는 {user} 화면에 안 보이고 따로 저장돼. 괄호로 해석을 따로 쓰지 마.')
+
+
+def take_tr(text, trs):
+    """일본어 말풍선의 해석을 떼어 trs 에 모으고, 그 자리에 ⁅번호⁆ 표시만 남김"""
+    lines = text.split('\n')
+    out = []
+    for l in lines:
+        tr = None
+        m = TR_MARK.search(l)
+        if m:
+            tr, l = m.group(1), TR_MARK.sub('', l)
+        elif KANA.search(l):                       # 옛 방식: 会いたい。(보고 싶어.)
+            m = re.search(r'\s*[(（]([^()（）]*[가-힣][^()（）]*)[)）]\s*$', l)
+            if m and KANA.search(l[:m.start()]):
+                tr, l = m.group(1), l[:m.start()]
+        else:                                       # 해석만 다음 줄에 (보고 싶어.)
+            m = re.fullmatch(r'\s*[(（]([^()（）]*[가-힣][^()（）]*)[)）]\s*', l)
+            prev = next((i for i in range(len(out) - 1, -1, -1) if out[i].strip()), None)
+            if m and not PHOTO.fullmatch(l.strip()) and prev is not None and KANA.search(out[prev]) and not TR_TOKEN.search(out[prev]):
+                trs.append(m.group(1).strip())
+                out[prev] += f' ⁅{len(trs) - 1}⁆'
+                continue
+        if tr and l.strip():
+            trs.append(tr.strip())
+            l = l.rstrip() + f' ⁅{len(trs) - 1}⁆'
+        out.append(l)
+    return '\n'.join(out)
+
+
 def clean(text):
+    keep = []                                       # 카오모지 안의 * 는 행동 묘사가 아님 → 잠깐 숨겨 둠
+    text = KAOMOJI.sub(lambda m: keep.append(m.group(0)) or f'⁽{len(keep) - 1}⁾', text)
     text = re.sub(r'\*[^*\n]+\*', '', text)
+    text = re.sub(r'⁽(\d+)⁾', lambda m: keep[int(m.group(1))], text)
     lines = []
     for l in text.split('\n'):
         t = l.strip()
-        if re.fullmatch(r'\([^()]*\)', t) and not PHOTO.fullmatch(t):
+        if re.fullmatch(r'\([^()]*\)', t) and not PHOTO.fullmatch(t) and HANGUL.search(t):    # (웃음) 같은 행동 표시 줄
             continue
         t = re.sub(r'^\[[0-9: \-]+\]\s*', '', t)                      # [11-28 14:30] 같은 시각 표시
         lines.append(t)
@@ -387,9 +426,11 @@ def clean(text):
 
 
 def bubbles(cfg, text):
+    """→ [(말풍선 글, 해석 또는 None)]"""
     limit = int(C(cfg, 'max_bubbles'))
     name = re.escape(C(cfg, 'ai_name'))
-    text = PHOTO.sub(lambda m: f'\n(사진: {m.group(1).strip()})\n', clean(text))
+    trs = []
+    text = PHOTO.sub(lambda m: f'\n(사진: {m.group(1).strip()})\n', clean(take_tr(text, trs)))
     parts = []
     for p in re.split(r'\n+', text):
         p = re.sub(rf'^{name}\s*[:：]\s*', '', p.strip()).strip().strip('"“”').strip()
@@ -407,7 +448,17 @@ def bubbles(cfg, text):
             parts = parts[:limit]
             break
         parts[i - 1:i + 1] = [parts[i - 1] + ' ' + parts[i]]
-    return parts or ['…']
+    out = []
+    for p in parts:                                 # ⁅번호⁆ → 해석으로. 표시만 남은 조각은 앞 말풍선에 붙임
+        ids = [int(x) for x in TR_TOKEN.findall(p)]
+        p = TR_TOKEN.sub('', p).strip()
+        tr = ' / '.join(trs[i] for i in ids if i < len(trs)) or None
+        if not p:
+            if tr and out:
+                out[-1] = (out[-1][0], ' / '.join(x for x in (out[-1][1], tr) if x))
+            continue
+        out.append((p, tr))
+    return out or [('…', None)]
 
 
 # ---------------------------------------------------------------- 내 메시지에 답장
@@ -444,13 +495,15 @@ def make_chat(store, cfg):
               f"# 대화 (마지막이 방금 온 메시지)\n{history(store, cfg)}\n\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
+              f"{names(cfg, TR_RULE)}\n"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     if imgs:
         prompt += fix_josa(f'\n- {u}이(가) 사진을 보냈어 (첨부). 사진을 직접 보고 그 내용에 맞게 반응해.')
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
                          think_level=think(cfg, 'chat'), images=imgs, wait=60)   # 메시지는 1분 넘게 붙잡고 있지 않음
     at = stamp()
-    patch = {'chat': [{'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model} for b in bubbles(cfg, text)],
+    patch = {'chat': [dict({'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model}, **({'tr': tr} if tr else {}))
+                      for b, tr in bubbles(cfg, text)],
              'answered_upto': max(r['at'] for r in pending)}
     mem = make_memory(store, cfg, extra_chat=patch['chat'])
     if mem:
