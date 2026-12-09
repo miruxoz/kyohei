@@ -33,6 +33,7 @@
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); }
+html, body { background: var(--top, var(--bg)); }      /* 맨 위 시계 줄 뒤: 배경 그림 맨 위 색 */
 body { font-family: var(--font); font-size: var(--fs); line-height: 1.5; -webkit-text-size-adjust: 100%; overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
@@ -322,11 +323,12 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .letter-item .lp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .paper {
   position: relative; padding: 26px 22px 30px; margin: 4px 0 24px; border-radius: 16px;
-  background-color: var(--panel); line-height: 2.1em; box-shadow: 0 1px 6px rgba(0,0,0,.1);
+  background-color: #fff; line-height: 2.1em; box-shadow: 0 1px 6px rgba(0,0,0,.1);
   background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(2.1em - 1px), color-mix(in srgb, var(--p2) 60%, transparent) calc(2.1em - 1px), color-mix(in srgb, var(--p2) 60%, transparent) 2.1em);
   background-position: 0 25px;
   white-space: pre-wrap; word-break: break-word; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
+[data-dark="1"] .paper { background-color: var(--panel); }
 .paper .pd { text-align: right; color: var(--sub); font-size: .85em; margin-bottom: .2em; }
 .paper .ps { text-align: right; margin-top: .6em; }
 .thread .row { margin: 6px 0; }
