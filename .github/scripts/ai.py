@@ -200,6 +200,7 @@ SAFETY = [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in (
     'HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_DANGEROUS_CONTENT', 'HARM_CATEGORY_SEXUALLY_EXPLICIT')]
 SPENT = set()
 NO_THINK = set()
+NO_MINIMAL = set()
 
 
 def api_keys():
@@ -255,8 +256,11 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
     for model in model_list:
         skip = False
         body['generationConfig'].pop('thinkingConfig', None)
-        if think_level != 'off' and model not in NO_THINK:
-            body['generationConfig']['thinkingConfig'] = {'thinkingLevel': think_level}
+        level = 'minimal' if think_level == 'off' else think_level     # 안 보내면 모델이 알아서 오래 생각함 → '끄기'는 가장 적게
+        if level == 'minimal' and model in NO_MINIMAL:
+            level = 'low'
+        if model not in NO_THINK:
+            body['generationConfig']['thinkingConfig'] = {'thinkingLevel': level}
         for name, key, prov in keys:
             if skip:
                 break
@@ -271,8 +275,12 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                     data=json.dumps(body).encode(), method='POST',
                     headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
                 try:
+                    t0 = time.time()
                     with urllib.request.urlopen(req, timeout=min(150, left)) as r:
                         data = json.load(r)
+                    u = data.get('usageMetadata') or {}       # 숫자만 (내용 없음)
+                    print(f'[시간] {model} · {name}: {time.time() - t0:.0f}초 · 생각 {think_level}→{(body["generationConfig"].get("thinkingConfig") or {}).get("thinkingLevel", "없음")} · '
+                          f'입력 {u.get("promptTokenCount", "?")} / 생각 {u.get("thoughtsTokenCount", 0)} / 답 {u.get("candidatesTokenCount", "?")} 토큰')
                     cand = (data.get('candidates') or [{}])[0]
                     text = ''.join(p.get('text', '') for p in (cand.get('content') or {}).get('parts') or [] if not p.get('thought')).strip()
                     if text:
@@ -284,6 +292,10 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                 except urllib.error.HTTPError as e:
                     msg = explain(e.read().decode(errors='replace'))
                     note(f'{model} · {name}: HTTP {e.code} {msg}')
+                    if e.code == 400 and body['generationConfig'].get('thinkingConfig', {}).get('thinkingLevel') == 'minimal' and 'think' in msg.lower():
+                        body['generationConfig']['thinkingConfig'] = {'thinkingLevel': 'low'}   # minimal 을 모르는 모델 → low 로 다시
+                        NO_MINIMAL.add(model)
+                        continue
                     if e.code == 400 and 'thinkingConfig' in body['generationConfig'] and 'think' in msg.lower():
                         del body['generationConfig']['thinkingConfig']      # 이 모델은 thinkingLevel 을 모름 → 빼고 다시
                         NO_THINK.add(model)
