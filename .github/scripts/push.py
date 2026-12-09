@@ -21,12 +21,12 @@ PUSH = 'data/push.json'
 def message(mode, patch, cfg, preview):
     name = C(cfg, 'ai_name')
     if mode in ('chat', 'nudge'):
-        rows = [r.get('text') or '' for r in patch.get('chat') or []]
+        rows = patch.get('chat') or []
         if not rows:
             return None
         if not preview:
             return name, '새 메시지가 왔어요', 'chat'
-        lines = ['📷 사진' if PHOTO.fullmatch(t) else t for t in rows]
+        lines = ['🧸 스탬프' if r.get('stamp') else '📷 사진' if PHOTO.fullmatch(r.get('text') or '') else r.get('text') or '' for r in rows]
         return name, clip('\n'.join(lines), 140), 'chat'
     if mode == 'letter' and patch.get('letter'):
         return name, '💌 오늘의 편지가 도착했어요', 'letter'

@@ -35,9 +35,12 @@
     <form id="composer" autocomplete="off">
       <button type="button" class="cbtn" id="btn-photo" aria-label="사진 보내기"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 15.5l-4.5-4.5-8.5 8"/></svg></button>
       <input type="file" id="file-photo" accept="image/*" hidden>
+      <button type="button" class="cbtn" id="btn-stamp" aria-label="스탬프"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.8 14.2c.8 1.2 1.9 1.8 3.2 1.8s2.4-.6 3.2-1.8"/><path d="M9.3 9.8v.6M14.7 9.8v.6"/></svg></button>
       <textarea id="input" rows="1" placeholder="Aa" enterkeyhint="enter"></textarea>
       <button type="submit" class="send off" id="btn-send" aria-label="보내기"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6.5 11.5L12 6l5.5 5.5"/></svg></button>
     </form>
+    <div id="stamp-preview" class="hidden"></div>
+    <div id="stamp-panel" class="hidden"></div>
   </section>
 
   <!-- ============================== 편지 -->

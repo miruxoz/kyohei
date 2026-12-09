@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 STORE = 'data/chat.json'
 CONFIG = 'data/config.json'
+STAMPS = 'data/stamps.json'
 ARCHIVE = 'data/archive/'
 KEEP_DAYS = 90
 TXT = 'ENC1.'
@@ -338,7 +339,7 @@ def load_store():
     view = []                       # AI 에게 보여 줄 땐 OOC 를 뺀 대화 (지시만 있던 메시지는 없는 걸로)
     for r in s['chat']:
         t = re.sub(r'[ \t]{2,}', ' ', OOC_RE.sub(' ', str(r.get('text') or ''))).strip()
-        if r.get('from') == 'me' and not t and not r.get('img'):
+        if r.get('from') == 'me' and not t and not r.get('img') and not r.get('stamp'):
             continue
         view.append(dict(r, text=t))
     s['view'] = view
@@ -361,6 +362,8 @@ def history(store, cfg, n=None, days=None):
         t = f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: "
         if r.get('img'):
             return t + f"(사진을 보냄{' — 아래 첨부' if r.get('_new') else ''}) {r.get('text') or ''}".rstrip()
+        if r.get('stamp'):
+            return t + f"(스탬프: {r['stamp'].get('mean') or '?'})"
         return t + r['text'] + (f" [[해석: {r['tr']}]]" if r.get('tr') else '')
     return '\n'.join(line(r) for r in rows)
 
@@ -369,8 +372,60 @@ def memory(store):
     return store['memory'].get('summary') or '(아직 없음)'
 
 
+def row_text(r):
+    if r.get('stamp'):
+        return f"(스탬프: {r['stamp'].get('mean') or '?'})"
+    return r.get('text') or ('(사진)' if r.get('img') else '')
+
+
 # ---------------------------------------------------------------- 답을 말풍선으로
 PHOTO = re.compile(r'\(\s*사진\s*[:：]\s*([^()]+?)\s*\)')
+STAMP = re.compile(r'\(\s*스탬프\s*[:：]\s*([^()]+?)\s*\)')
+STAMP_RULE = ('- 아주 가끔(대화 몇 번에 한 번 정도), 기분을 표현하기 딱 좋을 때만 스탬프를 보낼 수 있어. '
+              '그때는 말풍선 하나를 통째로 (스탬프: 뜻) 형식으로 써. 뜻은 이 중에서만: {list}')
+
+
+def special(p):
+    return PHOTO.fullmatch(p) or STAMP.fullmatch(p)
+
+
+def ai_stamps():
+    """쿄헤이가 쓸 수 있는 스탬프 (묶음이 '쿄헤이만' 또는 '둘 다')"""
+    try:
+        packs = (load(STAMPS, None) or {}).get('packs') or []
+    except Exception:
+        return []
+    return [it for p in packs if p.get('who') in ('ai', 'both') for it in p.get('items') or [] if it.get('path')]
+
+
+def stamp_rule(cfg, stamps):
+    means = list(dict.fromkeys(str(it.get('mean') or '').strip() for it in stamps if str(it.get('mean') or '').strip()))[:80]
+    return names(cfg, STAMP_RULE.replace('{list}', ', '.join(means))) + '\n' if means else ''
+
+
+def pick_stamp(stamps, mean):
+    mean = mean.strip()
+    same = [it for it in stamps if str(it.get('mean') or '').strip() == mean]
+    near = same or [it for it in stamps if mean and (mean in str(it.get('mean') or '') or str(it.get('mean') or '') in mean)]
+    return random.choice(near) if near else None
+
+
+def make_rows(cfg, text, at, model, stamps, extra=None):
+    """AI 답 → 말풍선 rows. (스탬프: 뜻) 줄은 스탬프로 (맞는 게 없으면 뺌)"""
+    out = []
+    for b, tr in bubbles(cfg, text):
+        row = dict({'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model}, **(extra or {}))
+        m = STAMP.fullmatch(b)
+        if m:
+            it = pick_stamp(stamps, m.group(1))
+            if not it:
+                continue
+            row['text'] = ''
+            row['stamp'] = {'path': it['path'], 'mime': it.get('mime') or 'image/png', 'mean': it.get('mean') or ''}
+        elif tr:
+            row['tr'] = tr
+        out.append(row)
+    return out or [dict({'id': new_id('a'), 'from': 'ai', 'text': '…', 'at': at, 'model': model}, **(extra or {}))]
 PHOTO_RULE = ('- 아주 가끔(대화 여러 번에 한 번 정도), 상황에 어울릴 때만 사진을 보낼 수 있어. '
               '그때는 말풍선 하나를 통째로 (사진: 무엇을 찍은 사진인지 짧은 설명) 형식으로 써. 괄호는 사진에만 써.')
 SENT_END = re.compile(r'(?<=[.!?…~])\s+(?=\S)')
@@ -423,7 +478,7 @@ def take_tr(text, trs):
         else:                                       # 해석만 다음 줄에 (보고 싶어.)
             m = re.fullmatch(r'\s*[(（]([^()（）]*[가-힣][^()（）]*)[)）]\s*', l)
             prev = next((i for i in range(len(out) - 1, -1, -1) if out[i].strip()), None)
-            if m and not PHOTO.fullmatch(l.strip()) and prev is not None and KANA.search(out[prev]) and not TR_TOKEN.search(out[prev]):
+            if m and not special(l.strip()) and prev is not None and KANA.search(out[prev]) and not TR_TOKEN.search(out[prev]):
                 trs.append(m.group(1).strip())
                 out[prev] += f' ⁅{len(trs) - 1}⁆'
                 continue
@@ -442,7 +497,7 @@ def clean(text):
     lines = []
     for l in text.split('\n'):
         t = l.strip()
-        if re.fullmatch(r'\([^()]*\)', t) and not PHOTO.fullmatch(t) and HANGUL.search(t):    # (웃음) 같은 행동 표시 줄
+        if re.fullmatch(r'\([^()]*\)', t) and not special(t) and HANGUL.search(t):    # (웃음) 같은 행동 표시 줄
             continue
         t = re.sub(r'^\[[0-9: \-]+\]\s*', '', t)                      # [11-28 14:30] 같은 시각 표시
         lines.append(t)
@@ -455,6 +510,7 @@ def bubbles(cfg, text):
     name = re.escape(C(cfg, 'ai_name'))
     trs = []
     text = PHOTO.sub(lambda m: f'\n(사진: {m.group(1).strip()})\n', clean(take_tr(text, trs)))
+    text = STAMP.sub(lambda m: f'\n(스탬프: {m.group(1).strip()})\n', text)
     parts = []
     for p in re.split(r'\n+', text):
         p = re.sub(rf'^{name}\s*[:：]\s*', '', p.strip()).strip().strip('"“”').strip()
@@ -463,11 +519,11 @@ def bubbles(cfg, text):
     if C(cfg, 'one_sentence'):      # 말풍선 하나에 한 문장
         out = []
         for p in parts:
-            out += [p] if PHOTO.fullmatch(p) else [x.strip() for x in SENT_END.split(p) if x.strip()]
+            out += [p] if special(p) else [x.strip() for x in SENT_END.split(p) if x.strip()]
         parts = out
     while len(parts) > limit:       # 넘치면 뒤에서부터 옆 말풍선과 합침 (말이 잘리지 않게, 사진은 따로)
         i = next((i for i in range(len(parts) - 1, 0, -1)
-                  if not PHOTO.fullmatch(parts[i]) and not PHOTO.fullmatch(parts[i - 1])), None)
+                  if not special(parts[i]) and not special(parts[i - 1])), None)
         if i is None:
             parts = parts[:limit]
             break
@@ -512,6 +568,7 @@ def make_chat(store, cfg):
         print('오늘 답장 한도를 넘었어요.')
         return None
     imgs = new_photos(store, {r['id'] for r in pending})
+    stamps = ai_stamps()
     u = C(cfg, 'user_name')
     prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. {u}이(가) 메시지를 보냈어. 이어서 답장해.\n\n") +
               f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
@@ -522,6 +579,7 @@ def make_chat(store, cfg):
               f"{names(cfg, TR_RULE)}\n"
               f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
               f"{names(cfg, SLEEP_RULE)}\n"
+              f"{stamp_rule(cfg, stamps)}"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     if imgs:
         prompt += fix_josa(f'\n- {u}이(가) 사진을 보냈어 (첨부). 사진을 직접 보고 그 내용에 맞게 반응해.')
@@ -529,8 +587,7 @@ def make_chat(store, cfg):
                          think_level=think(cfg, 'chat'), images=imgs, wait=60)   # 메시지는 1분 넘게 붙잡고 있지 않음
     text, status, sleep = take_tags(text)
     at = stamp()
-    patch = {'chat': [dict({'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model}, **({'tr': tr} if tr else {}))
-                      for b, tr in bubbles(cfg, text)],
+    patch = {'chat': make_rows(cfg, text, at, model, stamps),
              'answered_upto': max(r['at'] for r in pending)}
     if status:
         patch['status'] = {'text': status, 'at': at}
@@ -596,6 +653,7 @@ def make_nudge(store, cfg, force=False):
         if random.random() > (0.5 if kind == 'poke' else 0.7 if first else 0.25):
             return skip('이번엔 넘어감')
     u = C(cfg, 'user_name')
+    stamps = ai_stamps()
     hours = max(1, int((t - datetime.fromisoformat(last['at'])).total_seconds() // 3600))
     if kind == 'poke':
         what = ("네가 마지막에 보낸 말에 {user}이(가) 아직 답이 없어. 살짝 서운하거나 궁금한 마음으로 답장을 조르는 짧은 메시지를 보내. "
@@ -615,13 +673,13 @@ def make_nudge(store, cfg, force=False):
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
               f"{names(cfg, TR_RULE)}\n"
               f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
+              f"{stamp_rule(cfg, stamps)}"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
                          think_level=think(cfg, 'chat'), wait=60)
     text, status, _ = take_tags(text)
     at = stamp()
-    patch = {'chat': [dict({'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model, 'kind': kind}, **({'tr': tr} if tr else {}))
-                      for b, tr in bubbles(cfg, text)]}
+    patch = {'chat': make_rows(cfg, text, at, model, stamps, {'kind': kind})}
     if status:
         patch['status'] = {'text': status, 'at': at}
     print('선톡 만듦 (' + ('재촉' if kind == 'poke' else '선톡') + ')')
@@ -680,7 +738,7 @@ def make_memory(store, cfg, extra_chat=(), letter=None, force=False):
         return None
     if not rows and not letter:
         return None
-    convo = '\n'.join(f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: {r.get('text') or '(사진)'}" for r in rows[-200:])
+    convo = '\n'.join(f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: {row_text(r)}" for r in rows[-200:])
     lt = f"\n\n# 오늘 쓴 편지\n{letter[1]}" if letter else ''
     u, a = C(cfg, 'user_name'), C(cfg, 'ai_name')
     prompt = (fix_josa(f"아래는 기존 기억과 그 뒤로 나눈 대화야. {a}이(가) {u}와(과) 대화할 때 참고할 기억을 ") +

@@ -450,3 +450,60 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------------------------------------------------------------- 스탬프 */
+.bub.stamp, [data-bubble] .bub.stamp { padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; min-width: 0 !important; min-height: 0 !important; max-width: none; margin: 2px 0; }
+[data-bubble="image"] .bub.stamp::after, .bub.stamp::before { display: none !important; }
+.stamp-img { display: block; width: 136px; height: 136px; object-fit: contain; -webkit-user-drag: none; }
+img[data-stamp]:not([src]) { visibility: hidden; }
+#app.stamping #tabs { display: none; }
+#app.stamping #composer { padding-bottom: 8px; }
+#btn-stamp.on { color: var(--accentText); background: var(--accent); }
+#stamp-panel {
+  flex: none; height: 268px; display: flex; flex-direction: column; background: var(--sheet); color: var(--sheetText);
+  border-radius: 18px 18px 0 0; box-shadow: 0 -1px 0 var(--sep); padding-bottom: var(--safe-b); animation: upIn .22s ease-out;
+}
+#stamp-panel .empty { padding: 40px 16px; }
+.sp-tabs { flex: none; display: flex; gap: 4px; padding: 8px 10px; overflow-x: auto; border-bottom: 1px solid var(--sep); scrollbar-width: none; }
+.sp-tabs::-webkit-scrollbar { display: none; }
+.sp-tabs button { flex: none; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-size: 12px; opacity: .55; }
+.sp-tabs button.on { background: var(--fill); opacity: 1; }
+.sp-tabs img { width: 32px; height: 32px; object-fit: contain; }
+.sp-grid { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px 10px 12px; align-content: start; overscroll-behavior: contain; }
+.sp-grid button { aspect-ratio: 1; border-radius: 12px; display: grid; place-items: center; padding: 6px; }
+.sp-grid button.on { background: var(--fill); }
+.sp-grid img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+#tab-chat { position: relative; }
+#stamp-preview {
+  position: absolute; right: 14px; bottom: calc(268px + 64px + var(--safe-b)); z-index: 5; width: 168px; height: 168px; padding: 10px;
+  border-radius: 20px; background: color-mix(in srgb, var(--sheet) 88%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  box-shadow: 0 6px 24px rgba(0,0,0,.14); cursor: pointer;
+}
+#stamp-preview .pv { width: 100%; height: 100%; object-fit: contain; }
+#stamp-preview .pv-x { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,.35); color: #fff; font-size: 12px; }
+/* 설정 → 스탬프 */
+.btns.col { flex-direction: column; align-items: stretch; }
+.btns.col .btn small { opacity: .6; font-size: 11px; margin-left: 4px; }
+.st-packs .st-th { width: 40px; height: 40px; flex: none; display: grid; place-items: center; }
+.st-packs .st-th img { width: 40px; height: 40px; object-fit: contain; }
+.st-packs .ml small { display: block; font-size: 12px; color: var(--sub); margin-top: 1px; }
+.st-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; margin: 10px 0 4px; }
+.st-it { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.st-it img { width: 72px; height: 72px; object-fit: contain; }
+.st-it input { width: 100%; text-align: center; font-size: 13px; padding: 5px 6px; border-radius: 10px; border: 0; background: var(--field); color: inherit; }
+.st-it button { position: absolute; top: -4px; right: 4px; width: 22px; height: 22px; border-radius: 50%; background: var(--fill); font-size: 11px; color: var(--sub); }
+.seg { display: flex; gap: 4px; padding: 3px; border-radius: 12px; background: var(--fill); margin-top: 6px; }
+.seg label { flex: 1; position: relative; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: block; text-align: center; padding: 7px 4px; border-radius: 9px; font-size: 13px; cursor: pointer; }
+.seg input:checked + span { background: var(--sheet); box-shadow: 0 1px 3px rgba(0,0,0,.12); font-weight: 600; }
+.st-confirm { text-align: left; display: flex; flex-direction: column; gap: 12px; max-height: 60vh; overflow-y: auto; }
+.st-confirm > b { text-align: center; font-size: 16px; }
+.stc { padding: 10px; border-radius: 14px; background: var(--fill); }
+.stc-h { display: flex; align-items: center; gap: 8px; }
+.stc-h .in { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 10px; border: 0; background: var(--sheet); color: inherit; font-weight: 600; }
+.stc-n { flex: 1; font-weight: 600; }
+.badge { flex: none; font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--sheet); color: var(--sub); }
+.stc-t { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 4px; align-items: center; }
+.stc-t img { width: 40px; height: 40px; object-fit: contain; }
+.stc-t .more-n { font-size: 12px; color: var(--sub); padding: 0 4px; }

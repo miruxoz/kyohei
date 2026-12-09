@@ -21,7 +21,7 @@
     var S = {
         chat: EMPTY(), conf: {}, draft: {}, theme: { use: 'candy', dark: 'night', mine: [], emoji: [] }, push: null,
         tab: 'chat', shown: 200, running: false, again: false, timer: null, saving: [], failed: {}, openTr: {}, letterBusy: {},
-        letterOpen: null, setPage: null, loaded: false, hide: {}, revealT: null, lastType: 0
+        letterOpen: null, setPage: null, loaded: false, stamps: { packs: [] }, hide: {}, revealT: null, lastType: 0
     };
 
     // ---------------------------------------------------------------- 작은 도구
@@ -46,6 +46,7 @@
     function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
     function conf(k) { var v = S.conf[k]; return v == null || v === '' ? (DEF[k] != null ? DEF[k] : DEFAULT_CONF[k]) : v; }
     function aiName() { return conf('ai_name') || '쿄헤이'; }
+    function userName() { return conf('user_name') || '세이'; }
     function stripOOC(t) { return String(t || '').replace(OOC_RE, ' ').replace(/[ \t]{2,}/g, ' ').trim(); }
     function isTouch() { return matchMedia('(pointer: coarse)').matches; }
     function b64url(u8) { return Core.b64(u8).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
@@ -63,6 +64,7 @@
         memory: '<path d="M9 17.5h6M10 20.5h4"/><path d="M12 3.5a5.5 5.5 0 0 0-3.3 9.9c.5.4.8 1 .8 1.6v.5h5V15c0-.6.3-1.2.8-1.6A5.5 5.5 0 0 0 12 3.5z"/>',
         archive: '<rect x="3.5" y="4.5" width="17" height="4.5" rx="1"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
         device: '<rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 18h2"/>',
+        stamps: '<circle cx="12" cy="12" r="8.5"/><path d="M8.8 14.2c.8 1.2 1.9 1.8 3.2 1.8s2.4-.6 3.2-1.8"/><path d="M9.3 9.8v.6M14.7 9.8v.6"/>',
         book: '<path d="M4.5 5.5c2.6-.9 5.1-.6 7.5 1v13c-2.4-1.6-4.9-1.9-7.5-1z"/><path d="M19.5 5.5c-2.6-.9-5.1-.6-7.5 1v13c2.4-1.6 4.9-1.9 7.5-1z"/>'
     };
     function ico(name) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || '') + '</svg>'; }
@@ -198,6 +200,307 @@
             if (picURL[p]) { img.src = picURL[p]; img.parentNode.classList.remove('loading'); return; }
             Core.imageURL(p).then(function (u) { picURL[p] = u; img.src = u; img.parentNode.classList.remove('loading'); }).catch(function () {});
         });
+        loadStamps(root);
+    }
+
+    // ---------------------------------------------------------------- 스탬프 (목록 = data/stamps.json · 그림 = data/stamps/*.enc, 둘 다 암호화)
+    //   packs = [{ id, name, who: 'both' | 'me'(세이만) | 'ai'(쿄헤이만), items: [{ id, mean(뜻), path, mime, hash }] }]
+    //   한 번 받은 그림은 이 기기에 풀어서 기억(캐시) → 다음부턴 바로
+    var STAMPS = 'data/stamps.json', stampURLs = {};
+    var WHO = [['me', '세이만'], ['ai', '쿄헤이만'], ['both', '둘 다']];
+    function shortAi() { return aiName().trim().split(/\s+/)[0].slice(0, 8) || '쿄헤이'; }   // きょうへい ᶻz(ᐡ-ᐡ) ♡ → きょうへい
+    function whoLabel(w) { return w === 'me' ? userName() + '만' : w === 'ai' ? shortAi() + '만' : '둘 다'; }
+    function stampPacks(who) { return (S.stamps.packs || []).filter(function (p) { return !who || p.who === 'both' || p.who === who; }); }
+    function findPack(id) { return (S.stamps.packs || []).filter(function (p) { return p.id === id; })[0]; }
+    function stampCacheKey(p) { return siteURL() + '__stamp/' + p; }
+    function stampURL(p, mime) {
+        if (!stampURLs[p]) stampURLs[p] = (async function () {
+            var bytes = null, cache = null;
+            try { cache = await caches.open('kyohei-stamps'); var hit = await cache.match(stampCacheKey(p)); if (hit) bytes = await hit.arrayBuffer(); } catch (e) {}
+            if (!bytes) {
+                var txt = await readRaw(p); if (!txt) return '';
+                var u8 = await Core.unseal(txt); bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+                try { if (cache) await cache.put(stampCacheKey(p), new Response(bytes.slice(0))); } catch (e) {}
+            }
+            return URL.createObjectURL(new Blob([bytes], { type: mime || 'image/png' }));
+        })().catch(function () { delete stampURLs[p]; return ''; });
+        return stampURLs[p];
+    }
+    function stampImg(it, cls) {
+        return '<img class="' + (cls || '') + '" alt="' + esc(it.mean || '스탬프') + '" data-stamp="' + esc(it.path) + '" data-mime="' + esc(it.mime || '') + '" draggable="false">';
+    }
+    function loadStamps(root) {
+        $$('img[data-stamp]', root).forEach(function (img) {
+            if (img.getAttribute('src')) return;
+            stampURL(img.dataset.stamp, img.dataset.mime).then(function (u) { if (u) img.src = u; });
+        });
+    }
+    function saveStamps(mutate, msg) {
+        return Core.modifyJSON(STAMPS, { packs: [] }, function (d) { d.packs = d.packs || []; mutate(d); }, msg || '스탬프')
+            .then(function (d) { S.stamps = Object.assign({ packs: [] }, d); return d; });
+    }
+
+    // 파일 이름 → 뜻: "하트 2.png" "하트(2).png" → 하트
+    function meanOf(name) {
+        var n = String(name).replace(/^.*\//, '').replace(/\.[^.]+$/, '').trim();
+        return (n.replace(/^(.*?\D)[\s_-]*\(?\d+\)?$/, '$1').trim() || n).slice(0, 20) || '스탬프';
+    }
+    var IMG_EXT = /\.(png|apng|gif|webp|jpe?g)$/i;
+    function mimeOf(name, type) {
+        if (type && /^image\//.test(type)) return type;
+        var e = (IMG_EXT.exec(name) || [])[1] || 'png';
+        return { gif: 'image/gif', webp: 'image/webp', jpg: 'image/jpeg', jpeg: 'image/jpeg' }[e.toLowerCase()] || 'image/png';
+    }
+    function hasBytes(u8, str, limit) {
+        var b = str.split('').map(function (c) { return c.charCodeAt(0); }), n = Math.min(u8.length, limit || u8.length) - b.length;
+        for (var i = 0; i <= n; i++) { for (var j = 0; j < b.length && u8[i + j] === b[j]; j++); if (j === b.length) return true; }
+        return false;
+    }
+    // 움직이는 그림(GIF · 움직이는 PNG · 움직이는 WEBP)은 그대로, 멈춘 그림은 320px 로 줄여서 PNG
+    async function prepStamp(f) {
+        var u8 = f.bytes, mime = mimeOf(f.name, f.type);
+        var hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', u8))).slice(0, 12).map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+        var moving = mime === 'image/gif' || (mime === 'image/png' && hasBytes(u8, 'acTL', 65536)) || (mime === 'image/webp' && hasBytes(u8, 'ANIM', 4096));
+        if (moving) {
+            if (u8.length > 3 * 1024 * 1024) throw new Error('움직이는 스탬프는 3MB 이하만 돼요');
+            return { bytes: u8, mime: mime, hash: hash };
+        }
+        var bmp = await createImageBitmap(new Blob([u8], { type: mime })), s = Math.min(1, 320 / Math.max(bmp.width, bmp.height));
+        var c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+        var blob = await new Promise(function (r) { c.toBlob(r, 'image/png'); });
+        return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: 'image/png', hash: hash };
+    }
+    async function putStamp(prep) {
+        var p = 'data/stamps/' + uid('s') + '.enc';
+        await Core.api('/contents/' + p, { method: 'PUT', body: { message: '스탬프', content: btoa(await Core.seal(prep.bytes)), branch: 'main' } });
+        stampURLs[p] = Promise.resolve(URL.createObjectURL(new Blob([prep.bytes], { type: prep.mime })));
+        try { await (await caches.open('kyohei-stamps')).put(stampCacheKey(p), new Response(prep.bytes.slice(0))); } catch (e) {}
+        return p;
+    }
+
+    // 압축(.zip) 읽기: 폴더 = 묶음, 파일 이름 = 뜻. 윈도우 압축의 한글 이름(EUC-KR)도
+    async function readZip(file) {
+        var buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer), e = -1;
+        for (var i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+        if (e < 0) throw new Error('압축 파일을 못 읽었어요');
+        var n = dv.getUint16(e + 10, true), off = dv.getUint32(e + 16, true), out = [];
+        var utf = new TextDecoder('utf-8', { fatal: true }), kr = null;
+        try { kr = new TextDecoder('euc-kr'); } catch (x) {}
+        for (var k = 0; k < n && dv.getUint32(off, true) === 0x02014b50; k++) {
+            var flag = dv.getUint16(off + 8, true), method = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true);
+            var nlen = dv.getUint16(off + 28, true), xlen = dv.getUint16(off + 30, true), clen = dv.getUint16(off + 32, true), loff = dv.getUint32(off + 42, true);
+            var raw = buf.subarray(off + 46, off + 46 + nlen), name = null;
+            for (var x = off + 46 + nlen, xe = x + xlen; x + 4 <= xe;) {            // 유니코드 이름 칸 (있으면)
+                var id = dv.getUint16(x, true), sz = dv.getUint16(x + 2, true);
+                if (id === 0x7075 && sz > 5) name = new TextDecoder().decode(buf.subarray(x + 9, x + 4 + sz));
+                x += 4 + sz;
+            }
+            if (!name) {
+                if (flag & 0x800) name = new TextDecoder().decode(raw);
+                else { try { name = utf.decode(raw); } catch (er) { name = kr ? kr.decode(raw) : new TextDecoder().decode(raw); } }
+            }
+            off += 46 + nlen + xlen + clen;
+            if (/\/$/.test(name)) continue;
+            out.push({ name: name.normalize('NFC'), flag: flag, method: method, csize: csize, loff: loff });
+        }
+        async function read(en) {
+            if (en.flag & 1) throw new Error('암호 걸린 압축은 못 열어요');
+            var l = en.loff, ds = l + 30 + dv.getUint16(l + 26, true) + dv.getUint16(l + 28, true), data = buf.subarray(ds, ds + en.csize);
+            if (en.method === 0) return data.slice();
+            if (en.method !== 8) throw new Error('이 압축 방식은 못 열어요');
+            return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+        }
+        return { entries: out, read: read };
+    }
+    function okName(path) { return IMG_EXT.test(path) && !/(^|\/)(__MACOSX|\.)/.test(path); }
+    function parentName(path, fallback) { var p = path.split('/').filter(Boolean); return p.length > 1 ? p[p.length - 2] : fallback; }
+    // 고른 파일들 → [{ name(묶음), files: [{ name, bytes, type }] }]
+    async function groupFiles(files, how, fallback) {
+        var groups = {}, order = [];
+        function add(g, f) { if (!groups[g]) { groups[g] = { name: g, files: [] }; order.push(g); } groups[g].files.push(f); }
+        for (var i = 0; i < files.length; i++) {
+            var f = files[i];
+            if (how === 'zip') {
+                var z = await readZip(f), base = f.name.replace(/\.zip$/i, '') || fallback;
+                for (var j = 0; j < z.entries.length; j++) {
+                    var en = z.entries[j]; if (!okName(en.name)) continue;
+                    add(parentName(en.name, base), { name: en.name.split('/').pop(), bytes: await z.read(en), type: '' });
+                }
+            } else {
+                var rel = (f.webkitRelativePath || f.name).normalize('NFC');
+                if (!okName(rel) && !/^image\//.test(f.type)) continue;
+                add(how === 'folder' ? parentName(rel, fallback) : fallback, { name: f.name.normalize('NFC'), bytes: new Uint8Array(await f.arrayBuffer()), type: f.type });
+            }
+        }
+        return order.map(function (k) { return groups[k]; });
+    }
+
+    // 올리기 전 확인 화면 → 올리기. target 이 있으면(묶음 안 「+ 추가」) 그 묶음에만
+    async function importStamps(groups, target) {
+        groups = groups.filter(function (g) { return g.files.length; });
+        if (!groups.length) return toast('올릴 수 있는 그림이 없어요 (png · gif · webp · jpg)', 3000);
+        var urls = [];
+        var byName = function (n) { return (S.stamps.packs || []).filter(function (p) { return p.name === String(n).trim(); })[0]; };
+        var html = '<div class="st-confirm"><b>올릴 스탬프 확인</b>' + groups.map(function (g, gi) {
+            var old = target || byName(g.name), w = old ? old.who : 'both';
+            var thumbs = g.files.slice(0, 10).map(function (f) { var u = URL.createObjectURL(new Blob([f.bytes], { type: mimeOf(f.name, f.type) })); urls.push(u); return '<img alt="" src="' + u + '">'; }).join('');
+            return '<div class="stc">' +
+                (target ? '<div class="stc-h"><span class="stc-n">' + esc(target.name) + '</span><span class="badge">➕ 기존 묶음에 추가</span></div>'
+                    : '<div class="stc-h"><input class="in" data-gname="' + gi + '" value="' + esc(g.name) + '" maxlength="30"><span class="badge" data-gbadge="' + gi + '">' + (old ? '➕ 기존 묶음에 추가' : '🆕 새 묶음') + '</span></div>' +
+                      '<div class="seg">' + WHO.map(function (o) { return '<label><input type="radio" name="gw' + gi + '" value="' + o[0] + '"' + (w === o[0] ? ' checked' : '') + '><span>' + esc(whoLabel(o[0])) + '</span></label>'; }).join('') + '</div>') +
+                '<div class="stc-t">' + thumbs + (g.files.length > 10 ? '<span class="more-n">+' + (g.files.length - 10) + '</span>' : '') + '</div>' +
+                '<small class="hint">' + g.files.length + '개 · 뜻은 파일 이름으로 (올린 뒤 고칠 수 있어요)</small></div>';
+        }).join('') + '</div>';
+        var p = modal(html, [{ label: '취소', value: null }, { label: '올리기', cls: 'main', value: function (m) {
+            return groups.map(function (g, gi) {
+                var ni = $('[data-gname="' + gi + '"]', m), wi = $('input[name="gw' + gi + '"]:checked', m);
+                return { name: ni ? ni.value.trim().slice(0, 30) || g.name : g.name, who: wi ? wi.value : null, files: g.files };
+            });
+        } }]);
+        $$('[data-gname]', $('#modal')).forEach(function (inp) {
+            inp.addEventListener('input', function () { $('[data-gbadge="' + inp.dataset.gname + '"]').textContent = byName(inp.value) ? '➕ 기존 묶음에 추가' : '🆕 새 묶음'; });
+        });
+        var plan = await p;
+        urls.forEach(function (u) { URL.revokeObjectURL(u); });
+        if (!plan) return;
+        var total = plan.reduce(function (a, g) { return a + g.files.length; }, 0), done = 0, added = 0, same = 0, bad = 0;
+        var known = {}; (S.stamps.packs || []).forEach(function (pk) { pk.items.forEach(function (it) { if (it.hash) known[pk.id + ':' + it.hash] = 1; }); });
+        for (var gi = 0; gi < plan.length; gi++) {
+            var g = plan[gi], pack = target || byName(g.name);
+            var info = pack ? { id: pack.id, name: g.name, who: g.who || pack.who } : { id: uid('p'), name: g.name, who: g.who || 'both' };
+            if (target) info.name = target.name;
+            var items = [];
+            for (var fi = 0; fi < g.files.length; fi++) {
+                var f = g.files[fi];
+                toast('스탬프 올리는 중… ' + (++done) + '/' + total, 60000);
+                try {
+                    var prep = await prepStamp(f);
+                    if (known[info.id + ':' + prep.hash]) { same++; continue; }
+                    known[info.id + ':' + prep.hash] = 1;
+                    items.push({ id: uid('t'), mean: meanOf(f.name), path: await putStamp(prep), mime: prep.mime, hash: prep.hash });
+                    added++;
+                } catch (e) { bad++; }
+            }
+            try {
+                await saveStamps(function (d) {
+                    var pk = d.packs.filter(function (x) { return x.id === info.id; })[0];
+                    if (!pk) { pk = { id: info.id, name: info.name, who: info.who, items: [] }; d.packs.push(pk); }
+                    pk.name = info.name; pk.who = info.who; pk.items = (pk.items || []).concat(items);
+                }, '스탬프 올리기');
+            } catch (e) { toast('목록 저장을 못 했어요: ' + errText(e), 4000); return; }
+        }
+        toast('스탬프 ' + added + '개 올렸어요 ♡' + (same ? ' · 이미 있던 ' + same + '개 건너뜀' : '') + (bad ? ' · 못 올린 ' + bad + '개' : ''), 3500);
+        renderSettings(); renderStampPanel();
+    }
+
+    // ---------------------------------------------------------------- 스탬프 판 (입력 칸 옆 버튼 → 키보드 자리에)
+    var stampSel = null;
+    function stampTab() { var t = localStorage.getItem('stamp_tab'), ps = stampPacks('me'); return ps.filter(function (p) { return p.id === t; })[0] || ps[0]; }
+    function openStampPanel(on) {
+        var panel = $('#stamp-panel');
+        on = on == null ? panel.classList.contains('hidden') : on;
+        panel.classList.toggle('hidden', !on);
+        $('#btn-stamp').classList.toggle('on', on);
+        $('#app').classList.toggle('stamping', on);
+        if (!on) { stampSel = null; $('#stamp-preview').classList.add('hidden'); return; }
+        $('#input').blur(); renderStampPanel(); toBottom();
+    }
+    function renderStampPanel() {
+        var panel = $('#stamp-panel'); if (!panel || panel.classList.contains('hidden')) return;
+        var ps = stampPacks('me'), cur = stampTab();
+        if (!cur) { panel.innerHTML = '<div class="empty">설정 → 스탬프에서 올려 주세요 ♡</div>'; return; }
+        panel.innerHTML = '<div class="sp-tabs">' + ps.map(function (p) {
+            return '<button type="button" data-sptab="' + esc(p.id) + '" class="' + (p.id === cur.id ? 'on' : '') + '" aria-label="' + esc(p.name) + '">' + (p.items[0] ? stampImg(p.items[0]) : esc(p.name.slice(0, 2))) + '</button>';
+        }).join('') + '</div><div class="sp-grid">' + (cur.items.length ? cur.items.map(function (it) {
+            return '<button type="button" data-st="' + esc(it.id) + '" class="' + (stampSel && stampSel.id === it.id ? 'on' : '') + '">' + stampImg(it) + '</button>';
+        }).join('') : '<div class="empty">이 묶음은 비어 있어요</div>') + '</div>';
+        loadStamps(panel);
+    }
+    function pickStamp(id) {
+        var cur = stampTab(), it = cur && cur.items.filter(function (x) { return x.id === id; })[0]; if (!it) return;
+        if (stampSel && stampSel.id === id) return sendStamp();        // 한 번 더 누르면 보내기
+        stampSel = it;
+        var pv = $('#stamp-preview');
+        pv.innerHTML = stampImg(it, 'pv') + '<button type="button" class="pv-x" aria-label="닫기">✕</button>';
+        pv.classList.remove('hidden'); play(pv, 'pop-in'); loadStamps(pv);
+        $$('#stamp-panel [data-st]').forEach(function (b) { b.classList.toggle('on', b.dataset.st === id); });
+    }
+    function sendStamp() {
+        var it = stampSel; if (!it) return;
+        stampSel = null; $('#stamp-preview').classList.add('hidden');
+        $$('#stamp-panel [data-st].on').forEach(function (b) { b.classList.remove('on'); });
+        send('', null, { path: it.path, mime: it.mime, mean: it.mean }).catch(function () {});
+    }
+
+    // ---------------------------------------------------------------- 설정 → 스탬프
+    var stampOpen = null;
+    function pickFiles(input, how, target) {
+        input.onchange = async function () {
+            var files = Array.prototype.slice.call(input.files || []); input.value = '';
+            if (!files.length) return;
+            toast('읽는 중…', 20000);
+            try { var g = await groupFiles(files, how, target ? target.name : how === 'files' ? '새 묶음' : '스탬프'); toast('', 1); await importStamps(g, target); }
+            catch (e) { toast(errText(e), 3500); }
+        };
+        input.click();
+    }
+    function pageStamps(box) {
+        if (stampOpen && findPack(stampOpen)) return pageStampPack(box, findPack(stampOpen));
+        stampOpen = null;
+        var ps = S.stamps.packs || [];
+        box.innerHTML = '<div class="box"><span class="box-t">올리기</span>' +
+            '<div class="hint">폴더 이름 → 묶음 이름, 파일 이름 → 뜻 (예: 토끼 스탬프/삐짐.gif). 움직이는 그림도 그대로 움직여요. 암호화해서 저장돼요.</div>' +
+            '<div class="btns col">' +
+            '<button type="button" class="btn" id="st-folder">📁 폴더째 올리기 <small>컴퓨터</small></button>' +
+            '<button type="button" class="btn" id="st-zip">📦 압축 파일 올리기 <small>.zip</small></button>' +
+            '<button type="button" class="btn" id="st-files">🖼 여러 장 골라서 새 묶음</button></div>' +
+            '<input type="file" id="st-in-folder" webkitdirectory multiple hidden>' +
+            '<input type="file" id="st-in-zip" accept=".zip,application/zip,application/x-zip-compressed" hidden>' +
+            '<input type="file" id="st-in-files" accept="image/*" multiple hidden></div>' +
+            '<div class="menu-h">묶음 ' + ps.length + '개</div>' +
+            (ps.length ? '<div class="menu st-packs">' + ps.map(function (p) {
+                return '<button type="button" data-pack="' + esc(p.id) + '"><span class="st-th">' + (p.items[0] ? stampImg(p.items[0]) : '') + '</span><span class="ml">' + esc(p.name) +
+                    '<small>' + esc(whoLabel(p.who)) + ' · ' + p.items.length + '개</small></span><span class="mc">' + ico('chev') + '</span></button>';
+            }).join('') + '</div>' : '<div class="empty">아직 스탬프가 없어요</div>');
+        $('#st-folder').onclick = function () { pickFiles($('#st-in-folder'), 'folder'); };
+        $('#st-zip').onclick = function () { pickFiles($('#st-in-zip'), 'zip'); };
+        $('#st-files').onclick = function () { pickFiles($('#st-in-files'), 'files'); };
+        $$('[data-pack]', box).forEach(function (b) { b.onclick = function () { stampOpen = b.dataset.pack; play(box, 'push-in'); renderSettings(); }; });
+        loadStamps(box);
+    }
+    function pageStampPack(box, p) {
+        $('#set-title').textContent = p.name;
+        box.innerHTML = '<div class="box"><span class="box-t">묶음</span>' +
+            '<label class="f"><span>묶음 이름</span><input type="text" id="sp-name" value="' + esc(p.name) + '" maxlength="30"></label>' +
+            '<div class="f"><span>누가 쓸까요?</span><div class="seg">' + WHO.map(function (o) {
+                return '<label><input type="radio" name="sp-who" value="' + o[0] + '"' + (p.who === o[0] ? ' checked' : '') + '><span>' + esc(whoLabel(o[0])) + '</span></label>';
+            }).join('') + '</div></div></div>' +
+            '<div class="box"><span class="box-t">스탬프 ' + p.items.length + '개</span><div class="hint">뜻을 고치면 바로 저장돼요. ' + esc(shortAi()) + '도 이 뜻을 보고 스탬프를 골라요.</div>' +
+            '<div class="st-items">' + p.items.map(function (it) {
+                return '<div class="st-it">' + stampImg(it) + '<input type="text" data-mean="' + esc(it.id) + '" value="' + esc(it.mean) + '" maxlength="20"><button type="button" data-sdel="' + esc(it.id) + '" aria-label="지우기">✕</button></div>';
+            }).join('') + '</div>' +
+            '<div class="btns"><button type="button" class="btn main" id="sp-add">＋ 추가</button></div><input type="file" id="sp-in" accept="image/*" multiple hidden></div>' +
+            '<button type="button" class="btn danger wide" id="sp-del">묶음 지우기</button>';
+        var save = function (fn, msg) { return saveStamps(function (d) { var x = d.packs.filter(function (y) { return y.id === p.id; })[0]; if (x) fn(x); }, msg).catch(function (e) { toast('저장 못 했어요: ' + errText(e), 3000); }); };
+        $('#sp-name').onchange = function () { var v = this.value.trim().slice(0, 30); if (!v) return; save(function (x) { x.name = v; }, '스탬프 묶음 이름').then(function () { $('#set-title').textContent = v; toast('저장했어요'); }); };
+        $$('input[name="sp-who"]', box).forEach(function (r) { r.onchange = function () { var v = r.value; save(function (x) { x.who = v; }, '스탬프 쓰는 사람').then(function () { toast(whoLabel(v) + ' 쓰게 했어요'); }); }; });
+        $$('[data-mean]', box).forEach(function (inp) {
+            inp.onchange = function () { var v = inp.value.trim().slice(0, 20) || '스탬프', id = inp.dataset.mean; save(function (x) { x.items.forEach(function (it) { if (it.id === id) it.mean = v; }); }, '스탬프 뜻').then(function () { toast('뜻: ' + v); }); };
+        });
+        $$('[data-sdel]', box).forEach(function (b) {
+            b.onclick = async function () {
+                if (!(await confirmBox('이 스탬프를 지울까요? (이미 보낸 건 대화에 남아요)', '지우기'))) return;
+                var id = b.dataset.sdel; await save(function (x) { x.items = x.items.filter(function (it) { return it.id !== id; }); }, '스탬프 지우기'); renderSettings();
+            };
+        });
+        $('#sp-add').onclick = function () { pickFiles($('#sp-in'), 'files', p); };
+        $('#sp-del').onclick = async function () {
+            if (!(await confirmBox('「' + p.name + '」 묶음을 통째로 지울까요? (이미 보낸 건 대화에 남아요)', '지우기'))) return;
+            await saveStamps(function (d) { d.packs = d.packs.filter(function (x) { return x.id !== p.id; }); }, '스탬프 묶음 지우기').catch(function (e) { toast(errText(e)); });
+            stampOpen = null; renderSettings(); renderStampPanel();
+        };
+        loadStamps(box);
     }
 
     // ---------------------------------------------------------------- 테마
@@ -295,7 +598,8 @@
 
     function bubbleHTML(r, opts) {
         var raw = String(r.text || ''), shown = r.from === 'me' ? stripOOC(raw) : raw, inner, cls = 'bub';
-        if (r.from === 'me' && !shown && !r.img) { cls += ' chip'; inner = 'OOC'; }
+        if (r.stamp) { cls += ' stamp'; inner = stampImg(r.stamp, 'stamp-img'); opts = null; }
+        else if (r.from === 'me' && !shown && !r.img) { cls += ' chip'; inner = 'OOC'; }
         else if (r.img) {
             cls += ' with-pic';
             inner = '<span class="pic loading ' + (r.land ? 'land' : '') + '"><img alt="보낸 사진" data-src="' + esc(r.img) + '"></span>';
@@ -398,10 +702,11 @@
     }
 
     // ---------------------------------------------------------------- 보내기
-    async function send(text, img) {
+    async function send(text, img, stp) {
         var m = { id: uid('m'), from: 'me', text: text, at: stamp() };
         if (img) { m.img = img.path; m.land = img.land; }
-        var oocOnly = !img && !stripOOC(text);
+        if (stp) m.stamp = stp;
+        var oocOnly = !img && !stp && !stripOOC(text);
         m._pending = true;
         S.chat.chat.push(m);
         renderChat(true);
@@ -490,7 +795,7 @@
     async function resume() {
         if (!S.loaded || S.running || S.timer || S.saving.length) return;
         var mine = (S.chat.chat || []).filter(function (r) { return r.from === 'me' && r.at > (S.chat.answered_upto || ''); });
-        if (!mine.some(function (r) { return r.img || stripOOC(r.text || ''); })) return;
+        if (!mine.some(function (r) { return r.img || r.stamp || stripOOC(r.text || ''); })) return;
         var active;
         try {
             active = ((await Core.api('/actions/workflows/ai.yml/runs?per_page=5')).workflow_runs || [])
@@ -523,9 +828,9 @@
     }
     function bubbleMenu(el) {
         var r = findRow(el.dataset.id); if (!r || r._pending) return;
-        sheet(stripOOC(r.text) || (r.img ? '사진' : 'OOC'), [
+        sheet(r.stamp ? '스탬프 · ' + r.stamp.mean : stripOOC(r.text) || (r.img ? '사진' : 'OOC'), [
             { label: r.fav ? '♡ 하트 빼기' : '♥ 하트', fn: function () { patchRow(r.id, function (x) { if (x.fav) delete x.fav; else x.fav = true; }, '하트'); } },
-            { label: '✎ 수정', fn: async function () {
+            r.stamp ? null : { label: '✎ 수정', fn: async function () {
                 var t = await editBox('말풍선 고치기', r.text || ''); if (t == null) return;
                 patchRow(r.id, function (x) { x.text = t; }, '수정');
             } },
@@ -533,7 +838,7 @@
                 if (S.openTr[r.id]) delete S.openTr[r.id]; else S.openTr[r.id] = 1;
                 renderChat(); if (S.tab === 'letter') renderLetters();
             } } : null,
-            { label: '⎘ 복사', fn: function () { copy(r.from === 'me' ? stripOOC(r.text) || r.text : r.text); } },
+            r.stamp ? null : { label: '⎘ 복사', fn: function () { copy(r.from === 'me' ? stripOOC(r.text) || r.text : r.text); } },
             { label: '✕ 삭제', fn: async function () {
                 if (!(await confirmBox('이 말풍선을 지울까요?', '삭제'))) return;
                 S.chat.chat = S.chat.chat.filter(function (x) { return x.id !== r.id; }); renderChat();
@@ -570,7 +875,7 @@
     }
     function hitHTML(r, q) {
         var t = r.from === 'me' ? stripOOC(r.text) : String(r.text || '');
-        var h = esc(t || (r.img ? '(사진)' : '(OOC)'));
+        var h = esc(t || (r.stamp ? '(스탬프: ' + r.stamp.mean + ')' : r.img ? '(사진)' : '(OOC)'));
         if (q) h = h.split(esc(q)).join('<mark>' + esc(q) + '</mark>');
         return '<button type="button" class="hit" data-jump="' + esc(r.id) + '"><small>' + (r.from === 'ai' ? esc(aiName()) : '나') + ' · ' +
             dayLabel(r.at) + ' ' + timeLabel(r.at) + '</small>' + h + '</button>';
@@ -598,6 +903,7 @@
     function go(tab) {
         var changed = S.tab !== tab;
         S.tab = tab;
+        if (tab !== 'chat') openStampPanel(false);
         $('#tabs').style.setProperty('--ti', TABS.indexOf(tab));
         if (changed) play($('#tab-' + tab), 'fade-in');
         ['chat', 'letter', 'settings'].forEach(function (t) {
@@ -710,10 +1016,10 @@
         ['photo', '사진 규칙', '사진 보내는 척을 아예 끄려면: 사진은 보내지 마.', '아주 가끔, 상황에 어울릴 때만 말풍선 하나를 통째로 (사진: 설명) 형식으로.']
     ];
     var PAGES = {
-        profile: ['프로필'], theme: ['테마 · 글씨'], notify: ['알림'], prompt: ['프롬프트'],
+        profile: ['프로필'], theme: ['테마 · 글씨'], stamps: ['스탬프'], notify: ['알림'], prompt: ['프롬프트'],
         ai: ['AI'], memory: ['기억'], archive: ['보관함'], device: ['이 기기']
     };
-    var MENU = [['꾸미기', ['theme', 'notify']], ['쿄헤이', ['prompt', 'ai', 'memory']], ['대화 · 기기', ['archive', 'device']]];
+    var MENU = [['꾸미기', ['theme', 'stamps', 'notify']], ['쿄헤이', ['prompt', 'ai', 'memory']], ['대화 · 기기', ['archive', 'device']]];
     function dirtyKeys() {
         var keys = [];
         (function walk(a, b, pre) {
@@ -844,7 +1150,7 @@
             loadPics(box);
             return;
         }
-        var fn = { profile: pageProfile, theme: pageTheme, notify: pageNotify, prompt: pagePrompt, ai: pageAI, memory: pageMemory, archive: pageArchive, device: pageDevice }[page];
+        var fn = { profile: pageProfile, theme: pageTheme, stamps: pageStamps, notify: pageNotify, prompt: pagePrompt, ai: pageAI, memory: pageMemory, archive: pageArchive, device: pageDevice }[page];
         var ret = fn(box);
         loadPics(box);
         return ret;
@@ -906,7 +1212,7 @@
 
     function pageMemory(box) {
         var m = S.chat.memory || {}, upto = m.upto || '';
-        var since = (S.chat.chat || []).filter(function (r) { return r.at > upto && (r.from === 'ai' || stripOOC(r.text) || r.img); }).length;
+        var since = (S.chat.chat || []).filter(function (r) { return r.at > upto && (r.from === 'ai' || stripOOC(r.text) || r.img || r.stamp); }).length;
         var left = Math.max(0, +conf('memory_every') - since);
         var logs = (S.chat.memory_log || []).slice().reverse();
         box.innerHTML = '<div class="box"><span class="box-t">지금 기억</span><div class="hint">' + esc(aiName()) + '이(가) 대화할 때 참고하는 기억이에요. 직접 고쳐도 돼요. 다음 정리까지 메시지 ' + left + '개.' +
@@ -1523,7 +1829,9 @@
 
     // ---------------------------------------------------------------- 시작
     async function reloadAll() {
-        var res = await Promise.all([Core.readJSON(CONF, {}), Core.readJSON(CHAT, EMPTY()), Core.readJSON(THEME, null).catch(function () { return { data: null }; })]);
+        var res = await Promise.all([Core.readJSON(CONF, {}), Core.readJSON(CHAT, EMPTY()), Core.readJSON(THEME, null).catch(function () { return { data: null }; }),
+            Core.readJSON(STAMPS, null).catch(function () { return { data: null }; })]);
+        S.stamps = Object.assign({ packs: [] }, res[3].data || {});
         S.conf = res[0].data || {}; S.draft = clone(S.conf);
         adopt(res[1].data);
         if (res[2].data) { S.theme = Object.assign({ use: 'candy', dark: 'night', mine: [], emoji: [] }, res[2].data); cacheTheme(); }
@@ -1574,7 +1882,7 @@
         // 탭
         $('#tabs').onclick = function (e) {
             var b = e.target.closest('[data-tab]'); if (!b) return;
-            if (b.dataset.tab === S.tab) { if (S.tab === 'settings') { S.setPage = null; editing = null; applyTheme(); renderSettings(); } if (S.tab === 'letter') { S.letterOpen = null; renderLetters(); } }
+            if (b.dataset.tab === S.tab) { if (S.tab === 'settings') { S.setPage = null; editing = null; stampOpen = null; applyTheme(); renderSettings(); } if (S.tab === 'letter') { S.letterOpen = null; renderLetters(); } }
             go(b.dataset.tab);
         };
 
@@ -1586,7 +1894,7 @@
             autoGrow(ta); sendState(); S.lastType = Date.now();
             if (S.timer && !ta.value.trim()) schedule();          // 쓰던 걸 다 지웠으면 다시 7초
         });
-        ta.addEventListener('focus', function () { $('#app').classList.add('typing'); setTimeout(toBottom, 300); });
+        ta.addEventListener('focus', function () { openStampPanel(false); $('#app').classList.add('typing'); setTimeout(toBottom, 300); });
         ta.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== ta) $('#app').classList.remove('typing'); }, 150); });
         ta.addEventListener('keydown', function (e) {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !isTouch()) { e.preventDefault(); $('#composer').requestSubmit(); }
@@ -1600,6 +1908,17 @@
         };
         $('#btn-send').addEventListener('mousedown', function (e) { e.preventDefault(); });     // 보내도 키보드 안 내려가게
         $('#btn-photo').onclick = function () { $('#file-photo').click(); };
+        $('#btn-stamp').addEventListener('mousedown', function (e) { e.preventDefault(); });
+        $('#btn-stamp').onclick = function () { openStampPanel(); };
+        $('#stamp-panel').onclick = function (e) {
+            var t = e.target.closest('[data-sptab]');
+            if (t) { localStorage.setItem('stamp_tab', t.dataset.sptab); stampSel = null; $('#stamp-preview').classList.add('hidden'); renderStampPanel(); $('#stamp-panel .sp-grid').scrollTop = 0; return; }
+            var b = e.target.closest('[data-st]'); if (b) pickStamp(b.dataset.st);
+        };
+        $('#stamp-preview').onclick = function (e) {
+            if (e.target.closest('.pv-x')) { stampSel = null; $('#stamp-preview').classList.add('hidden'); renderStampPanel(); return; }
+            sendStamp();
+        };
         $('#file-photo').onchange = async function (e) {
             var f = e.target.files[0]; e.target.value = ''; if (!f) return;
             toast('사진 올리는 중…', 10000);
@@ -1653,6 +1972,7 @@
         });
         $('#set-back').onclick = function () {
             if (editing) { editing = null; applyTheme(); renderSettings(); return; }
+            if (stampOpen) { stampOpen = null; play($('#settings'), 'pop-in'); renderSettings(); return; }
             S.setPage = null; renderSettings();
         };
         $('#btn-save').onclick = saveConf;
