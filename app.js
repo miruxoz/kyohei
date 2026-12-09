@@ -603,12 +603,69 @@
     async function saveConf() {
         var keys = dirtyKeys(); if (!keys.length) return;
         var btn = $('#btn-save'); btn.disabled = true;
+        var oldName = String(S.conf.user_name || '').trim(), newName = String(S.draft.user_name || '').trim();
         try {
             var d = await Core.modifyJSON(CONF, {}, function (d) { keys.forEach(function (k) { setp(d, k, clone(getp(S.draft, k))); }); }, '설정');
             S.conf = d; S.draft = clone(d); toast('저장했어요 ♡');
             renderTop(); renderSettings();
+            if (oldName && newName && oldName !== newName) await renameUser(oldName, newName).catch(function (e) { toast('예전 대화 속 이름은 못 바꿨어요: ' + errText(e), 3500); });
         } catch (e) { toast('저장 못 했어요: ' + errText(e), 3500); }
         btn.disabled = false; updateSavebar();
+    }
+
+    // ---------------------------------------------------------------- 내 이름 바꾸기: 쿄헤이가 쓴 글 속 옛 이름 → 새 이름 (조사도 맞게)
+    // [받침 있을 때, 없을 때] — 긴 것부터
+    var JOSA = [['이라고', '라고'], ['이라서', '라서'], ['이니까', '니까'], ['이지만', '지만'], ['이에요', '예요'], ['이었', '였'], ['이랑', '랑'],
+        ['으로', '로'], ['이여', '여'], ['이면', '면'], ['이든', '든'], ['이나', '나'], ['이', '가'], ['은', '는'], ['을', '를'], ['과', '와'], ['아', '야']];
+    var KEEP = ['한테', '에게', '에겐', '께', '씨', '짱', '쨩', '처럼', '보다', '까지', '부터', '하고', '만', '도', '의', '에', '님', '상', '군'];
+    function batchim(name) { var c = name.charCodeAt(name.length - 1) - 0xAC00; return c >= 0 && c < 11172 ? c % 28 : 0; }
+    function starts(rest, list) { return list.filter(function (w) { return rest.indexOf(w) === 0; }).sort(function (a, b) { return b.length - a.length; })[0]; }
+    function renameIn(text, oldN, newN) {
+        if (!text || typeof text !== 'string' || text.indexOf(oldN) < 0) return text;
+        var oB = batchim(oldN) > 0, nB = batchim(newN), out = '', i = 0, j;
+        var isH = function (ch) { return /[가-힣]/.test(ch || ''); };
+        var form = function (pair) { return nB ? (nB === 8 && pair[0] === '으로' ? '로' : pair[0]) : pair[1]; };
+        while ((j = text.indexOf(oldN, i)) >= 0) {
+            out += text.slice(i, j); i = j + oldN.length;
+            if (isH(text[j - 1])) { out += oldN; continue; }              // 에세이 같은 다른 낱말 안
+            var rest = text.slice(i), all = JOSA.map(function (p) { return p[0]; }).concat(JOSA.map(function (p) { return p[1]; })), w, pair;
+            if (oB && rest[0] === '이' && (w = starts(rest.slice(1), JOSA.map(function (p) { return p[1]; })))) {   // 지민이가 (부르는 '이' + 조사)
+                pair = JOSA.find(function (p) { return p[1] === w; }); out += newN + form(pair); i += 1 + w.length; continue;
+            }
+            if (oB && rest[0] === '이' && (w = starts(rest.slice(1), KEEP))) { out += newN + (nB ? '이' : '') + w; i += 1 + w.length; continue; }
+            if ((w = starts(rest, all))) {
+                pair = JOSA.find(function (p) { return p[0] === w || p[1] === w; }); out += newN + form(pair); i += w.length; continue;
+            }
+            if ((w = starts(rest, KEEP)) || !isH(rest[0])) { out += newN; continue; }
+            out += oldN;                                                  // 세이브 같은 다른 낱말
+        }
+        return out + text.slice(i);
+    }
+    function renameRows(rows, o, n) {
+        var hit = 0;
+        (rows || []).forEach(function (r) {
+            if (r.from !== 'ai') return;
+            ['text', 'tr'].forEach(function (k) { var v = renameIn(r[k], o, n); if (v !== r[k]) { r[k] = v; hit++; } });
+        });
+        return hit;
+    }
+    async function renameUser(o, n) {
+        toast('쿄헤이가 쓴 글 속 이름을 바꾸는 중…', 4000);
+        var d = await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+            renameRows(d.chat, o, n);
+            Object.keys(d.letters || {}).forEach(function (k) {
+                var lt = d.letters[k]; lt.body = renameIn(lt.body, o, n); renameRows(lt.replies, o, n);
+            });
+            if (d.memory) d.memory.summary = renameIn(d.memory.summary, o, n);
+        }, '이름 바꾸기');
+        adopt(d); renderChat(); if (S.tab === 'letter') renderLetters();
+        var files = [];
+        try { files = await Core.api('/contents/data/archive?ref=main'); } catch (e) {}
+        for (var f of files || []) {
+            if (!/^chat-\d{4}-\d{2}\.json$/.test(f.name)) continue;
+            await Core.modifyJSON('data/archive/' + f.name, { chat: [] }, function (a) { renameRows(a.chat, o, n); }, '이름 바꾸기');
+        }
+        toast('예전 대화 속 이름도 「' + n + '」(으)로 바꿨어요 ♡', 3000);
     }
 
     function field(k, label, opts) {
