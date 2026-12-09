@@ -312,6 +312,7 @@
     }
     function schedule() { clearTimeout(S.timer); S.timer = setTimeout(kick, 4000); }
     async function kick() {
+        clearTimeout(S.timer); S.timer = null;
         if (S.running) { S.again = true; return; }
         S.running = true; renderChat();
         var mine = (S.chat.chat || []).filter(function (r) { return r.from === 'me' && r.at > (S.chat.answered_upto || ''); });
@@ -350,6 +351,38 @@
             if (document.visibilityState !== 'visible') { i--; continue; }   // 화면 꺼져 있으면 기다리기만
             try { adopt((await Core.readJSON(CHAT, EMPTY())).data); renderChat(); } catch (e) {}
         }
+    }
+
+    // 보내자마자 앱을 닫으면 4초 타이머가 못 돌아서 답장 요청이 안 나감 → 화면이 숨을 때 바로 요청
+    async function flushOnHide() {
+        if (!S.timer || S.running) return;
+        clearTimeout(S.timer); S.timer = null;
+        try {
+            await Promise.all(S.saving.map(function (j) { return j.catch(function () {}); }));
+            fetch('https://api.github.com/repos/' + Core.repo() + '/actions/workflows/ai.yml/dispatches', {
+                method: 'POST', keepalive: true, cache: 'no-store',
+                headers: { Authorization: 'Bearer ' + Core.token(), Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ref: 'main', inputs: { mode: 'chat' } })
+            }).catch(function () {});
+        } catch (e) {}
+    }
+    // 앱을 다시 열었을 때: 답 안 달린 내 말이 있으면 → 답장 담당이 일하는 중이면 기다리고, 아니면 다시 요청
+    async function resume() {
+        if (!S.loaded || S.running || S.timer || S.saving.length) return;
+        var mine = (S.chat.chat || []).filter(function (r) { return r.from === 'me' && r.at > (S.chat.answered_upto || ''); });
+        if (!mine.some(function (r) { return r.img || stripOOC(r.text || ''); })) return;
+        var active;
+        try {
+            active = ((await Core.api('/actions/workflows/ai.yml/runs?per_page=5')).workflow_runs || [])
+                .some(function (r) { return r.status !== 'completed'; });
+        } catch (e) { return; }
+        if (S.running || S.timer) return;
+        if (!active) return kick();
+        S.running = true; renderChat();
+        await waitReply(mine);
+        if (!answered(mine)) mine.forEach(function (r) { S.failed[r.id] = 1; });
+        S.running = false; renderChat(); clearNotices();
+        if (S.again) { S.again = false; kick(); }
     }
 
     async function reloadChat(quiet) {
@@ -1264,6 +1297,7 @@
         go(tab || (location.hash || '#chat').slice(1).replace(/[^a-z]/g, '') || 'chat');
         if (['chat', 'letter', 'settings'].indexOf(S.tab) < 0) go('chat');
         clearNotices();
+        resume();
     }
 
     // 아이폰 키보드: 보이는 높이에 맞춰 화면 크기 조절 (입력창이 키보드에 안 가려지게)
@@ -1373,9 +1407,11 @@
 
         // 돌아왔을 때 다시 읽기
         document.addEventListener('visibilitychange', function () {
-            if (document.visibilityState === 'visible' && S.loaded && !S.running) reloadChat(true);
+            if (document.visibilityState === 'hidden') return flushOnHide();
+            if (S.loaded && !S.running) reloadChat(true).then(resume);
             clearNotices();
         });
+        window.addEventListener('pagehide', flushOnHide);
         window.addEventListener('beforeunload', function (e) { if (S.saving.length) { e.preventDefault(); e.returnValue = ''; } });
 
         start();
