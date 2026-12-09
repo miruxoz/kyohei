@@ -1931,7 +1931,34 @@
         vv.addEventListener('resize', f); vv.addEventListener('scroll', f); f();
     }
 
+    // 옛 화면(index.html)이 캐시에 남아 새 코드랑 섞이면 → 한 번만 새로 받아오기
+    function stalePage() {
+        if ($('#cmenu') && $('#btn-menu') && $('#btn-stamp') && $('#stamp-panel')) return false;
+        var last = +(sessionStorage.getItem('stale_reload') || 0);
+        if (Date.now() - last < 60000) return false;          // 방금 했으면 무한 반복 막기
+        sessionStorage.setItem('stale_reload', String(Date.now()));
+        location.replace(location.pathname + '?v=' + Date.now() + location.hash);
+        return true;
+    }
+
+    // 시작하다 터지면 하얀 화면 대신 안내 띄우기
+    function showCrash(e) {
+        var d = document.createElement('div');
+        d.style.cssText = 'position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;background:#fff;color:#333;font:15px/1.5 sans-serif;text-align:center';
+        d.innerHTML = '<div>화면을 여는 중에 문제가 생겼어요 (｡•́︿•̀｡)<br>새로 고침을 눌러 주세요</div>' +
+            '<button type="button" style="padding:10px 22px;border:0;border-radius:20px;background:#f4c6d7;font:inherit">새로 고침</button>' +
+            '<small style="color:#999;word-break:break-all"></small>';
+        d.querySelector('small').textContent = String(e && (e.message || e) || '').slice(0, 200);
+        d.querySelector('button').onclick = function () { location.replace(location.pathname + '?v=' + Date.now()); };
+        document.body.appendChild(d);
+    }
+
     function init() {
+        if (stalePage()) return;
+        try { init0(); } catch (e) { console.error(e); showCrash(e); }
+    }
+
+    function init0() {
         log = $('#log');
         try { var tc = JSON.parse(localStorage.getItem('theme_cache') || 'null'); if (tc) S.theme = Object.assign(S.theme, tc); } catch (e) {}
         applyTheme();
