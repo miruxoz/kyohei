@@ -12,7 +12,7 @@
         thinmulmaru: { name: 'ThinMulmaru (얇은 물마루)', css: "'ThinMulmaru', 'Mona12', sans-serif" },
         mona12: { name: 'Mona12', css: "'Mona12', 'ThinMulmaru', sans-serif" },
         umdot12: { name: 'Umdot12', css: "'Umdot12', 'Mona12', sans-serif" },
-        system: { name: '기기 기본 글꼴', css: "-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif" }
+        system: { name: '기본 (아이폰 글씨)', css: "-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Hiragino Sans', sans-serif" }
     };
 
     var BUBBLES = {
@@ -213,26 +213,44 @@
     }
 
     // 카톡 테마 말풍선 그림: 늘어나는 점(sx, sy)·크기(w, h)는 포인트 단위, s = 그림 배율(@2x → 2), pad = 글자 여백 [위, 왼, 아래, 오른]
+    //   01 = 첫 말풍선(꼬리) · 02 = 이어지는 말풍선. 02 는 숫자가 따로 (w2, h2, sx2, sy2, s2, pad2)
     function cleanSide(x) {
         if (!x || !x.img1 || !x.img1.path) return null;
-        var n = function (v, d) { v = +v; return isFinite(v) && v >= 0 && v < 2000 ? v : d; };
+        var n = function (v, d) { if (v == null || v === '') return d; v = +v; return isFinite(v) && v >= 0 && v < 2000 ? v : d; };
         var img = function (i) { return i && i.path ? { path: String(i.path), mime: String(i.mime || 'image/png') } : null; };
-        var pad = Array.isArray(x.pad) && x.pad.length === 4 ? x.pad.map(function (v) { return n(v, 10); }) : [10, 12, 8, 12];
-        return { img1: img(x.img1), img2: img(x.img2) || img(x.img1), w: n(x.w, 40), h: n(x.h, 35), sx: n(x.sx, 20), sy: n(x.sy, 17), s: n(x.s, 2) || 2, pad: pad };
+        var pads = function (p, d) { return Array.isArray(p) && p.length === 4 ? p.map(function (v) { return n(v, 10); }) : d; };
+        var pad = pads(x.pad, [10, 12, 8, 12]);
+        var out = { img1: img(x.img1), img2: img(x.img2) || img(x.img1), w: n(x.w, 40), h: n(x.h, 35), sx: n(x.sx, 20), sy: n(x.sy, 17), s: n(x.s, 2) || 2, pad: pad };
+        if (x.w2 != null && x.h2 != null) {
+            out.w2 = n(x.w2, out.w); out.h2 = n(x.h2, out.h); out.sx2 = n(x.sx2, Math.floor(out.w2 / 2)); out.sy2 = n(x.sy2, Math.floor(out.h2 / 2));
+            out.s2 = n(x.s2, out.s) || out.s; out.pad2 = pads(x.pad2, pad);
+        }
+        return out;
     }
     function cleanBubbleImg(b) {
         if (!b) return null;
         var me = cleanSide(b.me), ai = cleanSide(b.ai);
         return me && ai ? { me: me, ai: ai } : null;
     }
-    function bubbleVars(side, x) {           // border-image 로 9조각 늘리기
-        var s = x.s, top = x.sy, left = x.sx, right = Math.max(0, x.w - x.sx - 1), bottom = Math.max(0, x.h - x.sy - 1);
+    function bubbleVars(w, h, sx, sy, s, pad) {     // border-image 로 9조각 늘리기
+        var top = sy, left = sx, right = Math.max(0, w - sx - 1), bottom = Math.max(0, h - sy - 1);
         return {
             slice: [top * s, right * s, bottom * s, left * s].map(Math.round).join(' '),
             bw: [top, right, bottom, left].map(function (v) { return v + 'px'; }).join(' '),
-            pad: [x.pad[0], x.pad[3], x.pad[2], x.pad[1]].map(function (v) { return v + 'px'; }).join(' '),
-            minw: x.w + 'px', minh: x.h + 'px'
+            pad: [pad[0], pad[3], pad[2], pad[1]].map(function (v) { return v + 'px'; }).join(' '),
+            minw: w + 'px', minh: h + 'px'
         };
+    }
+    function measure(url) {
+        return new Promise(function (r) { var im = new Image(); im.onload = function () { r([im.naturalWidth, im.naturalHeight]); }; im.onerror = function () { r(null); }; im.src = url; });
+    }
+    // 02 숫자: 저장돼 있으면 그대로, 옛날에 가져온 테마면 그림 크기를 재서 가운데를 늘림
+    async function second(x, url) {
+        if (x.w2 != null) return bubbleVars(x.w2, x.h2, x.sx2, x.sy2, x.s2, x.pad2);
+        if (x.img2.path === x.img1.path) return bubbleVars(x.w, x.h, x.sx, x.sy, x.s, x.pad);
+        var m = await measure(url); if (!m) return bubbleVars(x.w, x.h, x.sx, x.sy, x.s, x.pad);
+        var w = m[0] / x.s, h = m[1] / x.s;
+        return bubbleVars(w, h, Math.floor(w / 2), Math.floor(h / 2), x.s, x.pad);
     }
 
     var applySeq = 0;
@@ -261,14 +279,16 @@
             var sides = [['me', t.bubbleImg.me], ['ai', t.bubbleImg.ai]];
             Promise.all(sides.map(function (x) {
                 return Promise.all([resolveImage(x[1].img1.path, x[1].img1.mime), resolveImage(x[1].img2.path, x[1].img2.mime)]);
-            })).then(function (urls) {
+            })).then(async function (urls) {
                 if (seq !== applySeq || !urls.every(function (u) { return u[0] && u[1]; })) return;
-                sides.forEach(function (x, i) {
-                    var v = bubbleVars(x[0], x[1]), k = '--kb-' + x[0] + '-';
+                for (var i = 0; i < sides.length; i++) {
+                    var x = sides[i][1], k = '--kb-' + sides[i][0] + '-';
+                    var v1 = bubbleVars(x.w, x.h, x.sx, x.sy, x.s, x.pad), v2 = await second(x, urls[i][1]);
+                    if (seq !== applySeq) return;
                     st.setProperty(k + 'img1', 'url("' + urls[i][0] + '")');
                     st.setProperty(k + 'img2', 'url("' + urls[i][1] + '")');
-                    Object.keys(v).forEach(function (n) { st.setProperty(k + n, v[n]); });
-                });
+                    Object.keys(v1).forEach(function (n) { st.setProperty(k + n, v1[n]); st.setProperty(k + n + '2', v2[n]); });
+                }
                 root.dataset.bubble = 'image';
             }).catch(function () {});
         }

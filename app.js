@@ -51,6 +51,22 @@
     function b64url(u8) { return Core.b64(u8).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
     function siteURL() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
 
+    // ---------------------------------------------------------------- 얇은 선 아이콘 (라인풍)
+    var ICONS = {
+        back: '<path d="M15 5l-7 7 7 7"/>',
+        chev: '<path d="M9 5l7 7-7 7"/>',
+        profile: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+        theme: '<path d="M10 3.5h4v6h4.5v4.5h-13V9.5H10z"/><path d="M6.5 14v6.5h11V14M10.5 20.5v-3M13.5 20.5v-2"/>',
+        notify: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+        prompt: '<path d="M14.5 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V7.5z"/><path d="M14.5 3.5v4h4M9 12h6M9 15.5h6"/>',
+        ai: '<path d="M11 3.5l1.8 5.2 5.2 1.8-5.2 1.8L11 17.5l-1.8-5.2L4 10.5l5.2-1.8z"/><path d="M18.5 15.5v5M16 18h5"/>',
+        memory: '<path d="M9 17.5h6M10 20.5h4"/><path d="M12 3.5a5.5 5.5 0 0 0-3.3 9.9c.5.4.8 1 .8 1.6v.5h5V15c0-.6.3-1.2.8-1.6A5.5 5.5 0 0 0 12 3.5z"/>',
+        archive: '<rect x="3.5" y="4.5" width="17" height="4.5" rx="1"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
+        device: '<rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 18h2"/>',
+        book: '<path d="M4.5 5.5c2.6-.9 5.1-.6 7.5 1v13c-2.4-1.6-4.9-1.9-7.5-1z"/><path d="M19.5 5.5c-2.6-.9-5.1-.6-7.5 1v13c2.4-1.6 4.9-1.9 7.5-1z"/>'
+    };
+    function ico(name) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || '') + '</svg>'; }
+
     // ---------------------------------------------------------------- 토스트 · 확인 창 · 시트
     var toastT;
     function toast(msg, ms) {
@@ -60,7 +76,7 @@
     function modal(html, buttons) {          // buttons: [{label, value, cls}] → Promise(value)
         return new Promise(function (resolve) {
             var m = $('#modal');
-            m.innerHTML = '<div class="mb"><div class="win-t"><i></i><b>♡ message</b><i></i></div><div class="mc">' + html + '</div><div class="btns">' +
+            m.innerHTML = '<div class="mb"><div class="mc">' + html + '</div><div class="btns">' +
                 buttons.map(function (b, i) { return '<button type="button" class="btn ' + (b.cls || '') + '" data-i="' + i + '">' + esc(b.label) + '</button>'; }).join('') + '</div></div>';
             m.classList.remove('hidden');
             var done = function (v) { m.classList.add('hidden'); m.innerHTML = ''; resolve(v); };
@@ -183,6 +199,64 @@
     var emojiURL = {};
     function applyTheme(t) {
         Theme.apply(t || findTheme(currentThemeId()) || Theme.PRESETS[0], assetURL);
+        applyFont();
+    }
+
+    // ---------------------------------------------------------------- 글씨 (테마와 따로 · theme.json 의 font, fonts)
+    //   font = { use: 'system' | 기본 글꼴 이름 | 올린 폰트 id, size }, fonts = [{ id, name, path, size }]
+    //   올린 폰트는 암호화해서 data/fonts/ 에. 이 기기엔 풀어서 기억(캐시)해 두고 다음부턴 바로
+    var SYS_FONT = Theme.FONTS.system.css, fontLoad = {}, fontReady = {};
+    var FONT_KEYS = ['system', 'thinmulmaru', 'mona12', 'umdot12'];
+    function fontConf() { var f = S.theme.font || {}; return { use: f.use || 'system', size: Math.min(22, Math.max(12, +f.size || 16)) }; }
+    function fontFamily(id) { return "'uf_" + id + "', " + SYS_FONT; }
+    function fontCacheKey(id) { return siteURL() + '__font/' + id; }
+    function applyFont() {
+        var f = fontConf(), st = document.documentElement.style;
+        st.setProperty('--fs', f.size + 'px');
+        if (Theme.FONTS[f.use]) { st.setProperty('--font', Theme.FONTS[f.use].css); return; }
+        var it = (S.theme.fonts || []).filter(function (x) { return x.id === f.use; })[0];
+        if (!it) { st.setProperty('--font', SYS_FONT); return; }
+        if (fontReady[it.id]) { st.setProperty('--font', fontFamily(it.id)); return; }
+        st.setProperty('--font', SYS_FONT);
+        loadFont(it).then(function () { if (fontConf().use === it.id) st.setProperty('--font', fontFamily(it.id)); })
+            .catch(function () { toast('폰트를 못 불러왔어요. 잠시 뒤 다시 열어 주세요', 3000); });
+    }
+    function loadFont(it) {
+        if (fontLoad[it.id]) return fontLoad[it.id];
+        fontLoad[it.id] = (async function () {
+            var bytes = null, cache = null;
+            try { cache = await caches.open('kyohei-fonts'); var hit = await cache.match(fontCacheKey(it.id)); if (hit) bytes = await hit.arrayBuffer(); } catch (e) {}
+            if (!bytes) {
+                var txt = await readRaw(it.path); if (!txt) throw new Error('폰트 파일이 없어요');
+                var u8 = await Core.unseal(txt);
+                bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+                try { if (cache) await cache.put(fontCacheKey(it.id), new Response(bytes.slice(0))); } catch (e) {}
+            }
+            var ff = new FontFace('uf_' + it.id, bytes);
+            await ff.load(); document.fonts.add(ff); fontReady[it.id] = true;
+            return true;
+        })().catch(function (e) { delete fontLoad[it.id]; throw e; });
+        return fontLoad[it.id];
+    }
+    async function uploadFont(file) {
+        if (!/\.(ttf|otf|woff2?)$/i.test(file.name)) throw new Error('폰트 파일(.ttf .otf .woff .woff2)만 올릴 수 있어요');
+        if (file.size > 15 * 1024 * 1024) throw new Error('15MB 이하 폰트만 올릴 수 있어요 (.woff2 가 제일 작아요)');
+        var bytes = new Uint8Array(await file.arrayBuffer()), id = uid('f');
+        var ff = new FontFace('uf_' + id, bytes.buffer.slice(0));
+        try { await ff.load(); } catch (e) { throw new Error('이 파일은 폰트로 열리지 않아요'); }
+        document.fonts.add(ff); fontReady[id] = true; fontLoad[id] = Promise.resolve(true);
+        var p = 'data/fonts/' + id + '.enc', sealed = await Core.seal(bytes);
+        await Core.api('/contents/' + p, { method: 'PUT', body: { message: '폰트', content: btoa(sealed), branch: 'main' } });
+        try { await (await caches.open('kyohei-fonts')).put(fontCacheKey(id), new Response(bytes.buffer.slice(0))); } catch (e) {}
+        return { id: id, name: file.name.replace(/\.[^.]+$/, '').slice(0, 40) || '내 폰트', path: p, size: file.size };
+    }
+    async function deleteFont(it) {
+        try {
+            var meta = await Core.api('/contents/' + it.path + '?ref=main');
+            await Core.api('/contents/' + it.path, { method: 'DELETE', body: { message: '폰트 지우기', sha: meta.sha, branch: 'main' } });
+        } catch (e) { if (e.status !== 404) throw e; }
+        try { await (await caches.open('kyohei-fonts')).delete(fontCacheKey(it.id)); } catch (e) {}
+        delete fontLoad[it.id]; delete fontReady[it.id];
     }
     function loadEmoji() {
         (S.theme.emoji || []).forEach(function (em) {
@@ -261,7 +335,7 @@
         var rows = S.chat.chat || [], start = Math.max(0, rows.length - S.shown);
         var wasBottom = stick || nearBottom(), fromBottom = log.scrollHeight - log.scrollTop;
         var html = start > 0 ? '<button type="button" class="more" id="more">▲ 이전 대화 더 보기</button>' : '';
-        if (!rows.length) html += '<div class="empty">' + Theme.sprite('heart', 'var(--accent)', 3) + '<br><br>' + esc(aiName()) + '에게 첫 메시지를 보내 보세요</div>';
+        if (!rows.length) html += '<div class="empty">' + esc(aiName()) + '에게 첫 메시지를 보내 보세요</div>';
         html += rowsHTML(rows.slice(start));
         if (S.running) html += '<div class="row ai gap">' + avatarHTML() + '<div class="col"><div class="line"><div class="bub tail"><span class="typing-dots"><i></i><i></i><i></i></span></div></div></div></div>';
         log.innerHTML = html;
@@ -270,10 +344,8 @@
         renderTop();
     }
     function renderTop() {
-        $('#top-av').outerHTML = avatarHTML().replace('class="av ', 'id="top-av" class="av ');
         $('#top-name').textContent = aiName();
         $('#top-status').textContent = S.running ? '입력 중…' : (S.conf.ai_status || S.conf.ai_full || '');
-        loadPics($('#who'));
     }
     function adopt(data) {
         if (!data) return;
@@ -427,8 +499,8 @@
     // ---------------------------------------------------------------- 검색 · 하트 모아 보기 · 보관함 (겹쳐 뜨는 화면)
     function overlay(title, bodyHTML, search) {
         var o = $('#overlay');
-        o.innerHTML = '<header class="bar"><button type="button" class="ibtn back" data-close>‹</button><h1 class="title"><span data-deco>' +
-            esc(document.querySelector('[data-deco]').textContent) + '</span> ' + esc(title) + '</h1><span class="ibtn ghost"></span></header>' +
+        o.innerHTML = '<header class="bar center"><button type="button" class="ibtn back" data-close aria-label="뒤로">' + ico('back') + '</button><h1 class="title">' +
+            esc(title) + '</h1><span class="ibtn ghost"></span></header>' +
             (search ? '<div class="ov-search"><input type="search" placeholder="찾을 글자" enterkeyhint="search"></div>' : '') + '<div class="list">' + bodyHTML + '</div>';
         o.classList.remove('hidden');
         $('[data-close]', o).onclick = closeOverlay;
@@ -491,7 +563,7 @@
         box.classList.remove('hidden'); view.classList.add('hidden'); $('#letter-back').classList.add('hidden');
         $('#letter-title').textContent = '편지함';
         var today = letterDay(), have = (S.chat.letters || {})[today], html = '';
-        if (S.letterBusy[today] === 'writing') html += '<div class="wait letter-new">' + Theme.sprite('heart', 'var(--accent)', 2) + ' 편지 쓰는 중… (1~2분)</div>';
+        if (S.letterBusy[today] === 'writing') html += '<div class="wait letter-new"><span class="typing-dots"><i></i><i></i><i></i></span> 편지 쓰는 중… (1~2분)</div>';
         else if (!have) html += '<button type="button" class="btn main wide letter-new" id="btn-letter">💌 오늘 편지 받기</button>';
         var keys = letterList();
         if (!keys.length) html += '<div class="empty">아직 받은 편지가 없어요</div>';
@@ -500,7 +572,6 @@
             html += '<button type="button" class="letter-item" data-letter="' + esc(k) + '"><span class="ld"><span>' + dayLabel(k) + '</span><span>' +
                 (n ? '답장 ' + n : '') + (k === today ? ' ♡ 오늘' : '') + '</span></span><span class="lp">' + esc(lt.body) + '</span></button>';
         });
-        html += '<div class="foot">♡ since 2026 · kyohei &amp; sei ♡</div>';
         box.innerHTML = html;
     }
     function renderLetter() {
@@ -511,9 +582,9 @@
         var html = '<div class="paper" data-paper="' + esc(day) + '"><div class="pd">' + dayLabel(day) + '</div>' + fmt(lt.body) +
             '<div class="ps">— ' + esc(aiName()) + '</div></div><div class="thread">' +
             rowsHTML(reps.map(function (r) { return Object.assign({}, r, { at: r.at || stamp() }); }), { noDays: true, noRead: true }) + '</div>';
-        if (S.letterBusy[day] === 'reply') html += '<div class="wait">' + Theme.sprite('heart', 'var(--accent)', 2) + ' 답글 쓰는 중…</div>';
+        if (S.letterBusy[day] === 'reply') html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> 답글 쓰는 중…</div>';
         else if (S.letterBusy[day] === 'writing') html += '<div class="wait">편지 다시 쓰는 중…</div>';
-        else if (aiReps >= +conf('max_letter_replies')) html += '<div class="thread-end">이 편지의 답글은 여기까지예요 ♡</div>';
+        else if (aiReps >= +conf('max_letter_replies')) html += '<div class="thread-end">이 편지의 답글은 여기까지예요</div>';
         else if (reps.length && reps[reps.length - 1].from === 'me') html += '<div class="btns"><button type="button" class="btn small" id="btn-reask">↻ 답글 다시 요청</button></div>';
         else html += '<div class="reply-box"><textarea class="in" id="reply-in" rows="2" placeholder="답장 쓰기"></textarea><button type="button" class="btn main" id="btn-reply">보내기</button></div>';
         view.innerHTML = html;
@@ -557,10 +628,6 @@
         var lt = S.chat.letters[day]; if (!lt) return;
         sheet(dayLabel(day) + ' 편지', [
             { label: '↻ 다시 쓰기', fn: async function () { if (await confirmBox('이 편지를 새로 받을까요? 지금 편지와 답장은 사라져요.', '다시 쓰기')) { S.letterOpen = day; askLetter(day, true); } } },
-            r.tr ? { label: S.openTr[r.id] ? 'あ 해석 접기' : 'あ 해석 보기', fn: function () {
-                if (S.openTr[r.id]) delete S.openTr[r.id]; else S.openTr[r.id] = 1;
-                renderChat(); if (S.tab === 'letter') renderLetters();
-            } } : null,
             { label: '⎘ 복사', fn: function () { copy(lt.body); } },
             { label: '✕ 삭제', fn: async function () {
                 if (!(await confirmBox('이 편지를 지울까요?', '삭제'))) return;
@@ -584,9 +651,10 @@
         ['photo', '사진 규칙', '사진 보내는 척을 아예 끄려면: 사진은 보내지 마.', '아주 가끔, 상황에 어울릴 때만 말풍선 하나를 통째로 (사진: 설명) 형식으로.']
     ];
     var PAGES = {
-        profile: ['프로필', '👤'], theme: ['테마 (着せかえ)', '🎀'], notify: ['알림', '🔔'], prompt: ['프롬프트', '📝'],
-        ai: ['AI', '✨'], memory: ['기억', '🧠'], archive: ['보관함', '📦'], device: ['이 기기', '📱']
+        profile: ['프로필'], theme: ['테마 · 글씨'], notify: ['알림'], prompt: ['프롬프트'],
+        ai: ['AI'], memory: ['기억'], archive: ['보관함'], device: ['이 기기']
     };
+    var MENU = [['꾸미기', ['theme', 'notify']], ['쿄헤이', ['prompt', 'ai', 'memory']], ['대화 · 기기', ['archive', 'device']]];
     function dirtyKeys() {
         var keys = [];
         (function walk(a, b, pre) {
@@ -703,11 +771,13 @@
         $('#set-title').textContent = page ? PAGES[page][0] : '설정';
         box.scrollTop = 0;
         if (!page) {
-            box.innerHTML = '<div class="profile-card">' + avatarHTML('big') + '<div class="pc-name">' + esc(aiName()) + '</div><div class="pc-full">' + esc(S.conf.ai_full || '') +
-                '</div>' + (S.conf.ai_status ? '<div class="pc-status">' + esc(S.conf.ai_status) + '</div>' : '') + '</div>' +
-                '<div class="menu">' + Object.keys(PAGES).map(function (k) {
-                    return '<button type="button" data-page="' + k + '"><span class="mi">' + PAGES[k][1] + '</span><span class="ml">' + esc(PAGES[k][0]) + '</span><span class="mc">›</span></button>';
-                }).join('') + '</div><div class="foot">☆ ' + esc(Core.repo()) + ' ☆</div>';
+            box.innerHTML = '<button type="button" class="prow" data-page="profile">' + avatarHTML('mid') + '<span class="pn"><b>' + esc(aiName()) + '</b><small>' +
+                esc(S.conf.ai_status || S.conf.ai_full || '프로필 꾸미기') + '</small></span><span class="mc">' + ico('chev') + '</span></button>' +
+                MENU.map(function (g) {
+                    return '<div class="menu-h">' + esc(g[0]) + '</div><div class="menu">' + g[1].map(function (k) {
+                        return '<button type="button" data-page="' + k + '"><span class="mi">' + ico(k) + '</span><span class="ml">' + esc(PAGES[k][0]) + '</span><span class="mc">' + ico('chev') + '</span></button>';
+                    }).join('') + '</div>';
+                }).join('');
             loadPics(box);
             return;
         }
@@ -721,7 +791,7 @@
         box.innerHTML = '<div class="profile-card">' + avatarHTML('big') + '<div class="btns" style="justify-content:center">' +
             '<button type="button" class="btn small" id="btn-av">프사 바꾸기</button>' + (S.draft.ai_photo ? '<button type="button" class="btn small" id="btn-av-del">프사 지우기</button>' : '') +
             '<input type="file" id="file-av" accept="image/*" hidden></div></div>' +
-            '<div class="box"><span class="box-t">profile</span>' +
+            '<div class="box"><span class="box-t">프로필</span>' +
             field('ai_name', '이름 (화면·대화에 쓰는 이름)', { ph: '쿄헤이' }) +
             field('ai_full', '전체 이름 (프로필에 작게)', { ph: '사쿠라바 쿄헤이 · 桜庭 恭平' }) +
             field('ai_status', '상태 메시지', { ph: '예) 오늘도 연습 끝 ⚾' }) +
@@ -813,7 +883,7 @@
         var months = files.map(function (f) { return f.name; }).filter(function (n) { return /^chat-\d{4}-\d{2}\.json$/.test(n); }).sort().reverse();
         box.innerHTML = '<div class="hint">지난달까지의 대화가 달마다 보관돼요 (읽기 전용).</div>' + (months.length ? '<div class="menu">' + months.map(function (n) {
             var ym = n.slice(5, 12);
-            return '<button type="button" data-month="' + esc(n) + '"><span class="mi">📒</span><span class="ml">' + ym.slice(0, 4) + '년 ' + (+ym.slice(5)) + '월</span><span class="mc">›</span></button>';
+            return '<button type="button" data-month="' + esc(n) + '"><span class="mi">' + ico('book') + '</span><span class="ml">' + ym.slice(0, 4) + '년 ' + (+ym.slice(5)) + '월</span><span class="mc">' + ico('chev') + '</span></button>';
         }).join('') + '</div>' : '<div class="empty">아직 보관된 달이 없어요</div>');
         box.onclick = async function (e) {
             var b = e.target.closest('[data-month]'); if (!b) return;
@@ -1020,6 +1090,11 @@
                 var up1 = await put(x.i1, 'raw', 1024), up2 = x.i2 ? await put(x.i2, 'raw', 1024) : up1;
                 var pad = x.pad.length === 4 ? x.pad : [10, 12, 8, 12];
                 t.bubbleImg[k] = { img1: up1, img2: up2, w: w, h: h, sx: n[0] != null ? n[0] : Math.floor(w / 2), sy: n[1] != null ? n[1] : Math.floor(h / 2), s: s, pad: pad };
+                if (x.i2) {         // 이어지는 말풍선(02)은 02 그림 자기 크기·늘어나는 점·여백으로
+                    var s2 = x.i2.s, w2 = x.i2.bmp.width / s2, h2 = x.i2.bmp.height / s2, n2 = x.i2.nums;
+                    Object.assign(t.bubbleImg[k], { w2: w2, h2: h2, s2: s2, sx2: n2[0] != null ? n2[0] : Math.floor(w2 / 2), sy2: n2[1] != null ? n2[1] : Math.floor(h2 / 2),
+                        pad2: x.pad2.length === 4 ? x.pad2 : pad });
+                }
             }
             t.bubble = 'image';
         }
@@ -1050,12 +1125,26 @@
     }
     function pageTheme(box) {
         if (editing) return themeEditor(box);
-        var cur = S.theme.use;
-        box.innerHTML = '<div class="hint">LINE 着せかえ처럼 테마를 통째로 갈아입혀요. 누르면 바로 바뀌어요.</div>' +
+        var cur = S.theme.use, F = fontConf();
+        var fontRow = function (id, name, extra, mine) {
+            return '<div class="font-row"><button type="button" class="fn" data-font="' + esc(id) + '" style="font-family:' + esc(Theme.FONTS[id] ? Theme.FONTS[id].css : fontFamily(id)) + '">' +
+                esc(name) + (extra ? '<small>' + esc(extra) + '</small>' : '') + '</button>' + (F.use === id ? '<span class="ck">✓</span>' : '') +
+                (mine ? '<button type="button" class="fdel" data-fdel="' + esc(id) + '" aria-label="지우기">✕</button>' : '') + '</div>';
+        };
+        box.innerHTML = '<div class="box"><span class="box-t">글씨</span><div class="fonts">' +
+            FONT_KEYS.map(function (k) { return fontRow(k, Theme.FONTS[k].name); }).join('') +
+            (S.theme.fonts || []).map(function (it) { return fontRow(it.id, it.name, (it.size / 1048576).toFixed(1) + 'MB', true); }).join('') + '</div>' +
+            '<div class="btns"><button type="button" class="btn small" id="btn-font-up">＋ 폰트 파일 올리기</button></div>' +
+            '<input type="file" id="file-font" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2,application/font-woff,application/x-font-ttf,application/octet-stream" hidden>' +
+            '<div class="hint">.ttf · .otf · .woff · .woff2 (15MB까지). 암호화해서 저장하고, 한 번 받은 폰트는 기기에 기억해 둬요.</div>' +
+            '<label class="f" style="margin-top:16px"><span>글씨 크기 <b id="fs-v">' + F.size + '</b>px</span><div class="fs-row"><small style="font-size:12px">가</small>' +
+            '<input type="range" id="fs-in" min="12" max="22" step="1" value="' + F.size + '"><small style="font-size:20px">가</small></div></label>' +
+            '<div class="font-sample">안녕, ' + esc(conf('user_name')) + '! 오늘 하루는 어땠어? (*´꒳`*)<br>あーもう、会いたい。 ABC 123 ♡</div></div>' +
+            '<div class="box"><span class="box-t">테마</span><div class="hint">누르면 바로 바뀌어요.</div>' +
             '<div class="tgrid">' + allThemes().map(function (t) { return themeCard(t, t.id === cur); }).join('') + '</div>' +
-            '<div class="btns"><button type="button" class="btn main" id="btn-t-edit">🎀 지금 테마 꾸미기</button><button type="button" class="btn" id="btn-kt">💛 카톡 테마(.ktheme) 불러오기</button></div>' +
+            '<div class="btns"><button type="button" class="btn main" id="btn-kt">카톡 테마(.ktheme) 불러오기</button><button type="button" class="btn" id="btn-t-edit">지금 테마 꾸미기</button></div>' +
             '<input type="file" id="file-kt" hidden>' +
-            '<div class="hint">아이폰용 카톡 테마 파일을 고르면 배경·말풍선·탭 아이콘 그림과 색을 읽어서 새 테마로 만들어요. 그림은 암호화해서 저장돼요.</div>' +
+            '<div class="hint">아이폰용 카톡 테마 파일을 고르면 배경·말풍선·탭 아이콘 그림과 색을 읽어서 새 테마로 만들어요. 그림은 암호화해서 저장돼요.</div></div>' +
             '<div class="box"><span class="box-t">다크 모드</span><label class="f"><span>기기가 다크 모드일 때</span><select id="t-dark"><option value="same">지금 테마 그대로</option>' +
             allThemes().map(function (t) { return '<option value="' + esc(t.id) + '"' + (S.theme.dark === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select></label></div>' +
             '<div class="box"><span class="box-t">GIF 이모지</span><div class="hint">메시지에 <code>:이름:</code>이라고 쓰면 그림으로 보여요 (예: <code>:하트:</code>). 쿄헤이도 같은 이름을 쓰면 그림이 돼요.</div>' +
@@ -1064,6 +1153,21 @@
             }).join('') + '</div><div class="f-row" style="margin-top:12px"><input type="text" id="em-name" placeholder="이름 (예: 하트)"><button type="button" class="btn" id="btn-em">그림 고르기</button></div>' +
             '<input type="file" id="file-em" accept="image/*" hidden></div>';
         $('#t-dark').value = S.theme.dark || 'same';
+        var setFont = function (patch) { S.theme.font = Object.assign(fontConf(), patch); applyFont(); };
+        $('#fs-in').oninput = function () { setFont({ size: +this.value }); $('#fs-v').textContent = this.value; };
+        $('#fs-in').onchange = function () { var v = +this.value; saveTheme(function (d) { d.font = Object.assign({}, d.font || {}, { size: v }); }, '글씨 크기'); };
+        $('#btn-font-up').onclick = function () { $('#file-font').click(); };
+        $('#file-font').onchange = async function (e) {
+            var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+            var btn = $('#btn-font-up'); btn.disabled = true;
+            toast('폰트 올리는 중… (큰 파일은 조금 걸려요)', 120000);
+            try {
+                var it = await uploadFont(f);
+                S.theme.fonts = (S.theme.fonts || []).concat([it]); setFont({ use: it.id });
+                await saveTheme(function (d) { d.fonts = (d.fonts || []).concat([it]); d.font = Object.assign({}, d.font || {}, { use: it.id }); }, '폰트 올리기');
+                toast('「' + it.name + '」 글씨로 바꿨어요 ♡', 2500); renderSettings();
+            } catch (err) { toast('못 올렸어요: ' + errText(err), 4000); btn.disabled = false; }
+        };
         $('#btn-kt').onclick = function () { $('#file-kt').click(); };
         $('#file-kt').onchange = async function (e) {
             var f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -1080,6 +1184,25 @@
             } catch (err) { toast('못 불러왔어요: ' + errText(err), 4500); btn.disabled = false; }
         };
         box.onclick = async function (e) {
+            var fb = e.target.closest('[data-font]');
+            if (fb) {
+                var fid = fb.dataset.font; S.theme.font = Object.assign(fontConf(), { use: fid }); applyFont(); renderSettings();
+                saveTheme(function (d) { d.font = Object.assign({}, d.font || {}, { use: fid }); }, '글씨'); return;
+            }
+            var fd = e.target.closest('[data-fdel]');
+            if (fd) {
+                var it = (S.theme.fonts || []).filter(function (x) { return x.id === fd.dataset.fdel; })[0];
+                if (!it || !(await confirmBox('「' + it.name + '」 폰트를 지울까요?', '지우기'))) return;
+                try {
+                    await deleteFont(it);
+                    await saveTheme(function (d) {
+                        d.fonts = (d.fonts || []).filter(function (x) { return x.id !== it.id; });
+                        if ((d.font || {}).use === it.id) d.font.use = 'system';
+                    }, '폰트 지우기');
+                    toast('폰트를 지웠어요'); renderSettings();
+                } catch (err) { toast('못 지웠어요: ' + errText(err), 3500); }
+                return;
+            }
             var c = e.target.closest('[data-theme]');
             if (c) { var id = c.dataset.theme; S.theme.use = id; applyTheme(); renderSettings(); saveTheme(function (d) { d.use = id; }); return; }
             var del = e.target.closest('[data-emdel]');
@@ -1116,15 +1239,13 @@
             return '<div class="chips" data-chips="' + key + '">' + Object.keys(map).map(function (k) { return '<button type="button" data-v="' + k + '" class="' + (t[key] === k ? 'on' : '') + '">' + esc(map[k]) + '</button>'; }).join('') + '</div>';
         };
         var bubbles = {}; Object.keys(Theme.BUBBLES).forEach(function (k) { if (k !== 'image' || t.bubbleImg) bubbles[k] = Theme.BUBBLES[k]; });
-        var fonts = {}; Object.keys(Theme.FONTS).forEach(function (k) { fonts[k] = Theme.FONTS[k].name; });
         var iconRow = function (tab, label) {
             var im = (t.iconImg || {})[tab];
             return '<div class="iconrow"><span class="ip" data-ip="' + tab + '">' + Theme.icon(t.icons, tab) + '</span><span class="il">' + label + (im ? ' · 내 그림' : '') + '</span>' +
                 '<button type="button" class="btn small" data-icup="' + tab + '">그림</button>' + (im ? '<button type="button" class="btn small" data-icdel="' + tab + '">✕</button>' : '') + '</div>';
         };
-        box.innerHTML = '<div class="hint">바꾸는 대로 바로 보여요. 다 꾸미면 맨 아래 <b>테마 저장</b>.</div>' +
-            '<div class="box"><span class="box-t">이름</span><input type="text" id="te-name" value="' + esc(t.name) + '"><div class="f-row" style="margin-top:10px"><span>꾸밈 글자</span><input type="text" id="te-deco" value="' + esc(t.deco || '♡') + '" style="width:70px"></div></div>' +
-            '<div class="box"><span class="box-t">글꼴</span>' + chips('font', fonts) + '<label class="f" style="margin-top:14px"><span>글자 크기 <b id="te-fs-v">' + t.fs + '</b>px</span><input type="range" id="te-fs" min="11" max="20" step="1" value="' + t.fs + '" style="width:100%"></label></div>' +
+        box.innerHTML = '<div class="hint">바꾸는 대로 바로 보여요. 다 꾸미면 맨 아래 <b>테마 저장</b>. 글씨는 테마 화면의 「글씨」에서 바꿔요.</div>' +
+            '<div class="box"><span class="box-t">이름</span><input type="text" id="te-name" value="' + esc(t.name) + '"></div>' +
             '<div class="box"><span class="box-t">말풍선 모양</span>' + chips('bubble', bubbles) + '</div>' +
             '<div class="box"><span class="box-t">배경</span>' + chips('pattern', Theme.PATTERNS) +
             '<div class="hint" style="margin-top:14px">내 사진을 배경으로 (움직이는 GIF도 OK · 무늬 위에 깔려요)</div><div class="btns"><button type="button" class="btn small" id="te-bg">' + (t.bgImg ? '배경 사진 바꾸기' : '배경 사진 고르기') + '</button>' +
@@ -1140,8 +1261,6 @@
         var live = function () { applyTheme(t); };
         live();
         $('#te-name').oninput = function () { t.name = this.value; };
-        $('#te-deco').oninput = function () { t.deco = this.value; live(); };
-        $('#te-fs').oninput = function () { t.fs = +this.value; $('#te-fs-v').textContent = t.fs; live(); };
         $$('[data-chips]', box).forEach(function (g) {
             g.onclick = function (e) {
                 var b = e.target.closest('[data-v]'); if (!b) return;
@@ -1213,7 +1332,7 @@
         var off = $('#btn-poff'); if (off) off.onclick = pushOff;
         var test = $('#btn-ptest'); if (test) test.onclick = async function () {
             var reg = await navigator.serviceWorker.ready;
-            reg.showNotification(aiName(), { body: '알림이 잘 보여요 ♡ (이 기기 확인용)', icon: 'icons/icon-192.png', tag: 'test' });
+            reg.showNotification(aiName(), { body: '알림이 잘 보여요 ♡ (이 기기 확인용)', icon: 'icons/icon2-192.png', tag: 'test' });
         };
         $('#btn-vapid').onclick = makeVapid;
         $('#p-prev').onchange = function () { var v = this.checked; Core.modifyJSON(PUSH, { subs: [] }, function (d) { d.preview = v; }, '알림 설정').then(function (d) { S.push = d; toast('저장했어요'); }).catch(function (e) { toast(errText(e)); }); };
@@ -1287,8 +1406,8 @@
         $('#app').classList.add('hidden');
         var el = $('#setup'); el.classList.remove('hidden');
         var hasTok = !!Core.token();
-        el.innerHTML = '<div class="mb"><div class="win-t"><i></i><b>♡ kyohei.exe — 처음 설정</b><i></i></div><div class="sb">' +
-            '<h2>' + Theme.sprite('heart', 'var(--accent)', 2) + ' 어서 와요 ' + Theme.sprite('star', 'var(--p2)', 2) + '</h2>' +
+        el.innerHTML = '<div class="mb"><div class="sb">' +
+            '<h2>어서 와요</h2>' +
             '<div class="step">' + (hasTok ? '2 / 2 · 열쇠' : '1 / 2 · GitHub 토큰') + '</div>' + (msg ? '<div class="hint warn">' + esc(msg) + '</div>' : '') +
             '<div id="setup-body"></div></div></div>';
         if (!hasTok) setupToken(); else setupKey();
@@ -1398,7 +1517,9 @@
 
         // 채팅
         var ta = $('#input');
-        ta.addEventListener('input', function () { autoGrow(ta); });
+        var sendBtn = $('#btn-send');
+        var sendState = function () { sendBtn.classList.toggle('off', !ta.value.trim()); };
+        ta.addEventListener('input', function () { autoGrow(ta); sendState(); });
         ta.addEventListener('focus', function () { $('#app').classList.add('typing'); setTimeout(toBottom, 300); });
         ta.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== ta) $('#app').classList.remove('typing'); }, 150); });
         ta.addEventListener('keydown', function (e) {
@@ -1407,7 +1528,7 @@
         $('#composer').onsubmit = function (e) {
             e.preventDefault();
             var v = ta.value.replace(/\s+$/, ''); if (!v.trim()) return;
-            ta.value = ''; autoGrow(ta);
+            ta.value = ''; autoGrow(ta); sendState();
             if (isTouch()) ta.focus();
             send(v).catch(function () {});
         };
@@ -1418,7 +1539,7 @@
             toast('사진 올리는 중…', 10000);
             try {
                 var r = await Core.uploadImage(f, 'chat'); picURL[r.path] = r.url;
-                var cap = ta.value.trim(); ta.value = ''; autoGrow(ta);
+                var cap = ta.value.trim(); ta.value = ''; autoGrow(ta); sendState();
                 toast('보냈어요'); send(cap, r).catch(function () {});
             } catch (err) { toast('사진을 못 올렸어요: ' + errText(err), 3500); }
         };

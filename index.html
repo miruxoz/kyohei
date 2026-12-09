@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#fbd9e8">
+<meta name="theme-color" content="#fde8f0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -12,8 +12,8 @@
 <meta name="robots" content="noindex, nofollow">
 <title>쿄헤이</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon-192.png">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon2-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon2.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -23,41 +23,39 @@
   <section id="tab-chat" class="tab">
     <header class="bar">
       <button class="who" id="who" type="button" aria-label="프로필">
-        <span class="av" id="top-av"></span>
-        <span class="who-txt"><b id="top-name">쿄헤이</b><small id="top-status"></small></span>
+        <b id="top-name">쿄헤이</b><small id="top-status"></small>
       </button>
       <div class="bar-btns">
-        <button type="button" class="ibtn" id="btn-search" aria-label="검색">🔍</button>
-        <button type="button" class="ibtn" id="btn-favs" aria-label="하트 모아 보기">♡</button>
-        <button type="button" class="ibtn" id="btn-reload" aria-label="새로 고침">↻</button>
+        <button type="button" class="ibtn" id="btn-search" aria-label="검색"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
+        <button type="button" class="ibtn" id="btn-favs" aria-label="하트 모아 보기"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19.5s-7.5-4.6-7.5-10A4 4 0 0 1 12 7.3a4 4 0 0 1 7.5 2.2c0 5.4-7.5 10-7.5 10z"/></svg></button>
+        <button type="button" class="ibtn" id="btn-reload" aria-label="새로 고침"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12.5a7 7 0 1 1-2.1-5.6"/><path d="M19.5 4v4.5H15"/></svg></button>
       </div>
     </header>
     <div id="log" class="log" aria-live="polite"></div>
     <form id="composer" autocomplete="off">
-      <button type="button" class="plus" id="btn-photo" aria-label="사진 보내기">＋</button>
+      <button type="button" class="cbtn" id="btn-photo" aria-label="사진 보내기"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 15.5l-4.5-4.5-8.5 8"/></svg></button>
       <input type="file" id="file-photo" accept="image/*" hidden>
-      <textarea id="input" rows="1" placeholder="메시지 입력" enterkeyhint="enter"></textarea>
-      <button type="submit" class="send" id="btn-send" aria-label="보내기">보내기</button>
+      <textarea id="input" rows="1" placeholder="Aa" enterkeyhint="enter"></textarea>
+      <button type="submit" class="send off" id="btn-send" aria-label="보내기"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6.5 11.5L12 6l5.5 5.5"/></svg></button>
     </form>
   </section>
 
   <!-- ============================== 편지 -->
   <section id="tab-letter" class="tab hidden">
-    <header class="bar">
-      <button type="button" class="ibtn back hidden" id="letter-back" aria-label="뒤로">‹</button>
-      <h1 class="title"><span data-deco>♡</span> <span id="letter-title">편지함</span> <span data-deco>♡</span></h1>
+    <header class="bar center">
+      <button type="button" class="ibtn back hidden" id="letter-back" aria-label="뒤로"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h1 class="title" id="letter-title">편지함</h1>
       <span class="ibtn ghost"></span>
     </header>
-    <div class="ticker" aria-hidden="true"><span id="ticker-text">♡ welcome to kyohei &amp; sei's letter room ♡ ようこそ ♡ 오늘도 편지 기다리는 중 ♡</span></div>
     <div id="letters" class="page scroll"></div>
     <div id="letter-view" class="page scroll hidden"></div>
   </section>
 
   <!-- ============================== 설정 -->
-  <section id="tab-settings" class="tab hidden">
-    <header class="bar">
-      <button type="button" class="ibtn back hidden" id="set-back" aria-label="뒤로">‹</button>
-      <h1 class="title"><span data-deco>♡</span> <span id="set-title">설정</span> <span data-deco>♡</span></h1>
+  <section id="tab-settings" class="tab sheetpage hidden">
+    <header class="bar center">
+      <button type="button" class="ibtn back round hidden" id="set-back" aria-label="뒤로"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h1 class="title" id="set-title">설정</h1>
       <span class="ibtn ghost"></span>
     </header>
     <div id="settings" class="page scroll"></div>

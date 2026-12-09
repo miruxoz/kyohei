@@ -14,8 +14,8 @@ self.addEventListener('push', function (e) {
             body: d.body || '새 메시지가 왔어요',
             tag: d.tag || 'chat',
             renotify: true,
-            icon: 'icons/icon-192.png',
-            badge: 'icons/icon-192.png',
+            icon: 'icons/icon2-192.png',
+            badge: 'icons/icon2-192.png',
             data: { url: d.url || './', tab: d.tab || 'chat' }
         });
         try {
