@@ -319,8 +319,12 @@
             await Promise.all(S.saving.map(function (j) { return j.catch(function () {}); }));
             var old = S.chat.updated_at;
             var res = await Core.runAI('chat');
-            if (res === 'success') {
-                adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old));
+            if (res !== 'failure') {
+                adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old, res === 'success' ? 6 : 1));
+                renderChat();
+                if (!answered(mine)) await waitReply(mine);     // 아직 안 보이면 조금 더 지켜보기
+            }
+            if (answered(mine)) {
                 mine.forEach(function (r) { delete S.failed[r.id]; });
             } else {
                 mine.forEach(function (r) { S.failed[r.id] = 1; });
@@ -332,6 +336,20 @@
         }
         S.running = false; renderChat(); clearNotices();
         if (S.again) { S.again = false; kick(); }
+    }
+
+    // 내가 보낸 말에 답이 달렸는지 (AI가 answered_upto 를 올려 둠)
+    function answered(mine) {
+        var last = mine.reduce(function (a, r) { return r.at > a ? r.at : a; }, '');
+        return !last || (S.chat.answered_upto || '') >= last;
+    }
+    // 답장이 늦게 저장되거나 GitHub가 옛 파일을 줄 때: 10초마다 최대 약 6분 더 확인
+    async function waitReply(mine) {
+        for (var i = 0; i < 36 && !answered(mine); i++) {
+            await new Promise(function (r) { setTimeout(r, 10000); });
+            if (document.visibilityState !== 'visible') { i--; continue; }   // 화면 꺼져 있으면 기다리기만
+            try { adopt((await Core.readJSON(CHAT, EMPTY())).data); renderChat(); } catch (e) {}
+        }
     }
 
     async function reloadChat(quiet) {
