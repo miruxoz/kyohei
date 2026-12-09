@@ -290,13 +290,12 @@
         // 맨 위 시계 줄 색: 배경 색 → 배경 그림이 있으면 그림 맨 위쪽 색
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', t.c.bg);
-        st.setProperty('--top', t.c.bg);
         document.querySelectorAll('[data-deco]').forEach(function (el) { el.textContent = t.deco; });
         if (t.bgImg && resolveImage) {
             resolveImage(t.bgImg.path, t.bgImg.mime).then(function (u) {
                 if (!u || seq !== applySeq) return;
                 st.setProperty('--bg-img', 'url("' + u + '")');
-                return topColor(u).then(function (col) { if (col && seq === applySeq) { if (meta) meta.setAttribute('content', col); st.setProperty('--top', col); } });
+                return topColor(u).then(function (col) { if (col && meta && seq === applySeq) meta.setAttribute('content', col); });
             }).catch(function () {});
         }
         // 카톡 테마 말풍선 그림

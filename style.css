@@ -33,7 +33,6 @@
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); }
-html, body { background: var(--top, var(--bg)); }      /* 맨 위 시계 줄 뒤: 배경 그림 맨 위 색 */
 body { font-family: var(--font); font-size: var(--fs); line-height: 1.5; -webkit-text-size-adjust: 100%; overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
