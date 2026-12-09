@@ -30,6 +30,9 @@ def message(mode, patch, cfg, preview):
         return name, clip('\n'.join(lines), 140), 'chat'
     if mode == 'letter' and patch.get('letter'):
         return name, '💌 오늘의 편지가 도착했어요', 'letter'
+    if mode == 'note' and patch.get('note_comment'):
+        t = (patch['note_comment'].get('item') or {}).get('text') or ''
+        return name, ('📝 노트 댓글: ' + clip(t, 110)) if preview else '📝 노트에 댓글이 달렸어요', 'chat'
     if mode == 'reply' and patch.get('reply'):
         t = (patch['reply'].get('item') or {}).get('text') or ''
         return name, ('💌 편지 답글: ' + clip(t, 110)) if preview else '💌 편지에 답글이 달렸어요', 'letter'

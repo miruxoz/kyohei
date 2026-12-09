@@ -14,13 +14,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'chat = 답장 · letter = 오늘 편지 · reply = 편지 답글 · memory = 기억 다시 정리 · nudge = 선톡 (force 켜면 조건 무시하고 바로)'
+        description: 'chat = 답장 · letter = 오늘 편지 · reply = 편지 답글 · memory = 기억 다시 정리 · nudge = 선톡 (force 켜면 조건 무시하고 바로) · note = 노트 댓글'
         required: true
         default: chat
         type: choice
-        options: [chat, letter, reply, memory, nudge]
+        options: [chat, letter, reply, memory, nudge, note]
       date:
-        description: '편지 날짜 YYYY-MM-DD (비우면 오늘)'
+        description: '편지 날짜 YYYY-MM-DD (비우면 오늘) · note 일 땐 노트 번호'
         required: false
         default: ''
         type: string

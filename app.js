@@ -7,16 +7,16 @@
     'use strict';
 
     var CHAT = 'data/chat.json', CONF = 'data/config.json', THEME = 'data/theme.json', PUSH = 'data/push.json';
-    var EMPTY = function () { return { chat: [], letters: {}, memory: { summary: '', upto: '' } }; };
+    var EMPTY = function () { return { chat: [], letters: {}, notes: [], memory: { summary: '', upto: '' } }; };
     var OOC_RE = /\*\s*OOC\s*[:：][\s\S]*?\*/gi;
     var PHOTO_RE = /^\(\s*사진\s*[:：]\s*([^()]+?)\s*\)$/;
     var DEFAULT_CONF = {
         ai_name: '쿄헤이', ai_full: '사쿠라바 쿄헤이 · 桜庭 恭平', user_name: '세이', timezone: 'Asia/Seoul', provider: 'both', ja: 'all',
         prompt: {}, models: { main: [], light: [] }, think: { chat: 'high', letter: 'high' }, temperature: 0.95,
-        max_bubbles: 4, one_sentence: false, max_chat_replies_per_day: 60, max_letter_replies: 5,
+        max_bubbles: 4, one_sentence: false, max_chat_replies_per_day: 60, max_letter_replies: 5, max_note_replies: 5,
         memory_every: 40, memory_chars: 600, history: 30, history_days: 3
     };
-    var DEF = { temperature: 0.95, max_bubbles: 4, max_chat_replies_per_day: 60, max_letter_replies: 5, memory_every: 40, memory_chars: 600, history: 30, history_days: 3 };
+    var DEF = { temperature: 0.95, max_bubbles: 4, max_chat_replies_per_day: 60, max_letter_replies: 5, max_note_replies: 5, memory_every: 40, memory_chars: 600, history: 30, history_days: 3 };
 
     var S = {
         chat: EMPTY(), conf: {}, draft: {}, theme: { use: 'candy', dark: 'night', mine: [], emoji: [] }, push: null,
@@ -68,6 +68,7 @@
         stamps: '<circle cx="12" cy="12" r="8.5"/><path d="M8.8 14.2c.8 1.2 1.9 1.8 3.2 1.8s2.4-.6 3.2-1.8"/><path d="M9.3 9.8v.6M14.7 9.8v.6"/>',
         sub: '<path d="M4 6.5h9M8.5 4.5v2M6 6.5c.4 2.6 2.4 4.6 5 5.5M11 6.5c-.6 3-2.8 5.3-6 6.5"/><path d="M13 20l3.5-8 3.5 8M14.2 17.3h4.6"/>',
         reload: '<path d="M19 12.5a7 7 0 1 1-2.1-5.6"/><path d="M19.5 4v4.5H15"/>',
+        note: '<path d="M6.5 3.5h8l3 3v14h-11z"/><path d="M14.5 3.5v3h3M9 11h6M9 14.5h6M9 18h3.5"/>',
         check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
         trash: '<path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.9 12.2a1 1 0 0 0 1 .8h7.2a1 1 0 0 0 1-.8L17.5 7M10.3 10.5v6M13.7 10.5v6"/>',
         heart: '<path d="M12 19.5s-7.5-4.6-7.5-10A4 4 0 0 1 12 7.3a4 4 0 0 1 7.5 2.2c0 5.4-7.5 10-7.5 10z"/>',
@@ -749,12 +750,13 @@
     function revealAll() { clearTimeout(S.revealT); if (revealing()) { S.hide = {}; renderChat(); } }
     function adopt(data) {
         if (!data) return;
-        data.chat = data.chat || []; data.letters = data.letters || {}; data.memory = data.memory || { summary: '', upto: '' };
+        data.chat = data.chat || []; data.letters = data.letters || {}; data.notes = data.notes || []; data.memory = data.memory || { summary: '', upto: '' };
         // 아직 저장 중인 내 말풍선은 남겨 둠
         var ids = {}; data.chat.forEach(function (r) { ids[r.id] = 1; });
         (S.chat.chat || []).forEach(function (r) { if (r._pending && !ids[r.id]) data.chat.push(r); });
         data.chat.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; });
         S.chat = data;
+        if (S.notesOn) renderNotes();
     }
 
     // ---------------------------------------------------------------- 보내기
@@ -884,7 +886,7 @@
             '<button type="button" data-cm="reload"><span class="cm-i">' + ico('reload') + '</span><span>새로 고침</span></button>' +
             '<button type="button" data-cm="notify"><span class="cm-i">' + ico('notify') + '</span><span>알림 설정</span></button></div>' +
             '<div class="menu cm-list">' +
-            [['favs', 'heart', '하트 모아 보기'], ['archive', 'archive', '지난 대화'], ['settings', 'gear', '설정']].map(function (x) {
+            [['notes', 'note', '노트'], ['favs', 'heart', '하트 모아 보기'], ['archive', 'archive', '지난 대화'], ['settings', 'gear', '설정']].map(function (x) {
                 return '<button type="button" data-cm="' + x[0] + '"><span class="mi">' + ico(x[1]) + '</span><span class="ml">' + x[2] + '</span><span class="mc">' + ico('chev') + '</span></button>';
             }).join('') + '</div>' +
             '<div class="menu cm-list">' +
@@ -979,7 +981,7 @@
 
     // ---------------------------------------------------------------- 검색 · 하트 모아 보기 · 보관함 (겹쳐 뜨는 화면)
     function overlay(title, bodyHTML, search) {
-        var o = $('#overlay');
+        var o = $('#overlay'); S.notesOn = false;
         o.innerHTML = '<header class="bar center"><button type="button" class="ibtn back" data-close aria-label="뒤로">' + ico('back') + '</button><h1 class="title">' +
             esc(title) + '</h1><span class="ibtn ghost"></span></header>' +
             (search ? '<div class="ov-search"><input type="search" placeholder="찾을 글자" enterkeyhint="search"></div>' : '') + '<div class="list">' + bodyHTML + '</div>';
@@ -1025,6 +1027,143 @@
         var favs = S.chat.chat.filter(function (r) { return r.fav; }).reverse();
         var o = overlay('하트 모아 보기', favs.length ? favs.map(function (r) { return hitHTML(r); }).join('') : '<div class="empty">♡ 말풍선을 꾹 눌러 하트를 달아 보세요</div>');
         $('.list', o).onclick = function (e) { var b = e.target.closest('[data-jump]'); if (b) jumpTo(b.dataset.jump); };
+    }
+
+    // ---------------------------------------------------------------- 노트 (쿄헤이 혼잣말 메모장 · 세이 노트 · 댓글)
+    //   chat.json 의 notes = [{ id, from: 'ai' | 'me', title, body, img?, at, upd, comments: [{ id, from, text, at }] }]
+    S.noteBusy = {};
+    function noteById(id) { return (S.chat.notes || []).filter(function (n) { return n.id === id; })[0]; }
+    function noteWho(f) { return f === 'ai' ? shortAi() : userName(); }
+    function openNotes(id) {
+        var o = overlay('노트', '');
+        S.notesOn = true; S.noteOpen = id || null;
+        $('[data-close]', o).onclick = function () {
+            if (S.noteOpen) { S.noteOpen = null; renderNotes(); $('.list', o).scrollTop = 0; return; }
+            S.notesOn = false; closeOverlay(true);
+        };
+        $('.list', o).onclick = noteClick;
+        renderNotes();
+    }
+    function renderNotes() {
+        var o = $('#overlay'); if (!S.notesOn || o.classList.contains('hidden')) { S.notesOn = false; return; }
+        var list = $('.list', o), n = S.noteOpen && noteById(S.noteOpen);
+        if (S.noteOpen && !n) S.noteOpen = null;
+        $('.title', o).textContent = n ? (n.title || '노트') : '노트';
+        var right = $('.bar > :last-child', o);
+        right.outerHTML = n ? '<button type="button" class="ibtn" data-nmenu aria-label="노트 메뉴">⋯</button>' : '<span class="ibtn ghost"></span>';
+        var dm = $('[data-nmenu]', o); if (dm) dm.onclick = function () { noteMenu(n.id); };
+        if (!n) {
+            var ns = (S.chat.notes || []).slice().sort(function (a, b) { var x = a.upd || a.at, y = b.upd || b.at; return x < y ? 1 : x > y ? -1 : 0; });
+            list.innerHTML = '<div class="btns note-new"><button type="button" class="btn main wide" data-nnew>✎ 노트 쓰기</button></div>' +
+                (ns.length ? ns.map(function (x) {
+                    var c = (x.comments || []).length;
+                    return '<button type="button" class="note-item" data-note="' + esc(x.id) + '"><span class="ni-t">' + esc(x.title || '(제목 없음)') + '</span>' +
+                        '<span class="ni-b">' + esc(String(x.body || '').replace(/\s+/g, ' ')) + '</span>' +
+                        '<span class="ni-m">' + esc(noteWho(x.from)) + ' · ' + esc(dayLabel(x.upd || x.at).replace(/^\d+년 /, '')) + (c ? ' · 💬 ' + c : '') + (x.img ? ' · 📷' : '') + '</span></button>';
+                }).join('') : '<div class="empty">아직 노트가 없어요</div>');
+            return;
+        }
+        var cms = n.comments || [], aiN = cms.filter(function (c) { return c.from === 'ai'; }).length, busy = S.noteBusy[n.id];
+        var html = '<article class="note"><div class="note-h"><small>' + esc(noteWho(n.from)) + ' · ' + esc(dayLabel(n.at)) + ' ' + esc(timeLabel(n.at)) +
+            (n.edited ? ' · 고침 ' + esc(timeLabel(n.edited)) : '') + '</small></div>' +
+            (n.img ? '<span class="pic loading note-pic"><img alt="노트 사진" data-src="' + esc(n.img) + '"></span>' : '') +
+            '<div class="note-b">' + fmt(n.body || '') + '</div></article>' +
+            '<div class="note-cms">' + cms.map(function (c) {
+                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(noteWho(c.from)) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div><div class="ncm-t">' + fmt(c.text || '') + '</div></div>';
+            }).join('') + '</div>';
+        if (busy) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> ' + esc(shortAi()) + ' 댓글 쓰는 중…</div>';
+        else if (aiN >= +conf('max_note_replies')) html += '<div class="thread-end">이 노트의 댓글은 여기까지예요</div>';
+        else if (cms.length && cms[cms.length - 1].from === 'me') html += '<div class="btns"><button type="button" class="btn small" data-nask>↻ 댓글 다시 요청</button></div>';
+        else html += '<div class="reply-box"><textarea class="in" id="note-in" rows="2" placeholder="댓글 쓰기"></textarea><button type="button" class="btn main" data-ncm>보내기</button></div>';
+        list.innerHTML = html;
+        loadPics(list);
+        var ta = $('#note-in'); if (ta) ta.addEventListener('input', function () { autoGrow(ta); });
+    }
+    function noteClick(e) {
+        if (e.target.closest('[data-nnew]')) return editNote(null);
+        var it = e.target.closest('[data-note]'); if (it) { S.noteOpen = it.dataset.note; renderNotes(); this.scrollTop = 0; return; }
+        if (e.target.closest('[data-ncm]')) return sendNoteComment(S.noteOpen);
+        if (e.target.closest('[data-nask]')) return askNote(S.noteOpen);
+        var pic = e.target.closest('.pic img'); if (pic && pic.src) { var v = $('#viewer'); $('img', v).src = pic.src; v.classList.remove('hidden'); }
+    }
+    async function editNote(id) {
+        var n = id ? noteById(id) : null, img = n ? n.img || '' : '';
+        var p = modal('<div class="f-t">' + (n ? '노트 고치기' : '새 노트') + '</div>' +
+            '<input type="text" class="in" id="nt-title" placeholder="제목" maxlength="60" value="' + esc(n ? n.title || '' : '') + '">' +
+            '<textarea class="in" id="nt-body" placeholder="내용" style="margin-top:8px;min-height:120px">' + esc(n ? n.body || '' : '') + '</textarea>' +
+            (!n || n.from === 'me' ? '<div class="nt-pic"><span id="nt-prev"></span><button type="button" class="btn small" id="nt-add">📷 사진</button><button type="button" class="btn small" id="nt-rm">사진 빼기</button>' +
+                '<input type="file" id="nt-file" accept="image/*" hidden></div>' : ''),
+            [{ label: '취소', value: null }, { label: '저장', cls: 'main', value: function (m) { return { title: $('#nt-title', m).value.trim(), body: $('#nt-body', m).value.trim() }; } }]);
+        var m = $('#modal'), prev = $('#nt-prev', m);
+        var showPic = function () {
+            if (!prev) return;
+            prev.innerHTML = img ? '<img alt="" ' + (picURL[img] ? 'src="' + picURL[img] + '"' : 'data-src="' + esc(img) + '"') + '>' : '';
+            $('#nt-rm', m).classList.toggle('hidden', !img); if (img) loadPics(prev);
+        };
+        if (prev) {
+            showPic();
+            $('#nt-add', m).onclick = function () { $('#nt-file', m).click(); };
+            $('#nt-rm', m).onclick = function () { img = ''; showPic(); };
+            $('#nt-file', m).onchange = async function (e) {
+                var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+                var b = $('#nt-add', m); b.disabled = true; b.textContent = '올리는 중…';
+                try { var r = await Core.uploadImage(f, 'notes'); picURL[r.path] = r.url; img = r.path; showPic(); }
+                catch (err) { toast('사진을 못 올렸어요: ' + errText(err), 3500); }
+                b.disabled = false; b.textContent = '📷 사진';
+            };
+        }
+        var v = await p; if (!v) return;
+        if (!v.title && !v.body && !img) { toast('제목이나 내용을 써 주세요'); return; }
+        var at = stamp(), nid = id || uid('n');
+        try {
+            adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+                d.notes = d.notes || [];
+                var x = d.notes.filter(function (y) { return y.id === nid; })[0];
+                if (!x) { x = { id: nid, from: 'me', at: at, comments: [] }; d.notes.push(x); }
+                x.title = v.title; x.body = v.body; x.upd = at; if (id) x.edited = at;
+                if (x.from === 'me') { if (img) x.img = img; else delete x.img; }
+            }, id ? '노트 고치기' : '노트 쓰기'));
+        } catch (e) { toast('저장 못 했어요: ' + errText(e), 3500); return; }
+        S.noteOpen = nid; renderNotes();
+        if (!id) askNote(nid);                 // 새 노트 → 쿄헤이가 읽고 댓글
+    }
+    async function askNote(id) {
+        if (!id || S.noteBusy[id]) return;
+        S.noteBusy[id] = true; renderNotes();
+        var old = S.chat.updated_at;
+        try {
+            var res = await Core.runAI('note', { date: id });
+            if (res === 'success') adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old));
+            else toast('댓글을 못 받았어요. GitHub → Actions → ai 기록을 확인해 주세요', 4500);
+        } catch (e) { toast(errText(e), 3500); }
+        delete S.noteBusy[id]; renderNotes(); clearNotices();
+    }
+    async function sendNoteComment(id) {
+        var ta = $('#note-in'), text = ta ? ta.value.trim() : ''; if (!text || !id) return;
+        var item = { id: uid('c'), from: 'me', text: text, at: stamp() };
+        $('[data-ncm]').disabled = true;
+        try {
+            adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+                var n = (d.notes || []).filter(function (x) { return x.id === id; })[0]; if (!n) throw new Error('노트가 없어요');
+                n.comments = n.comments || []; if (!n.comments.some(function (x) { return x.id === item.id; })) n.comments.push(item);
+                n.upd = item.at;
+            }, '노트 댓글'));
+        } catch (e) { toast(errText(e)); renderNotes(); return; }
+        askNote(id);
+    }
+    function noteMenu(id) {
+        var n = noteById(id); if (!n) return;
+        sheet(n.title || '노트', [
+            { label: '✎ 고치기', fn: function () { editNote(id); } },
+            { label: '⎘ 복사', fn: function () { copy((n.title ? n.title + '\n' : '') + (n.body || '')); } },
+            { label: '✕ 삭제', fn: async function () {
+                if (!(await confirmBox('이 노트를 지울까요? 댓글도 같이 지워져요.', '삭제'))) return;
+                try {
+                    adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) { d.notes = (d.notes || []).filter(function (x) { return x.id !== id; }); }, '노트 삭제'));
+                    S.noteOpen = null; renderNotes(); toast('노트를 지웠어요');
+                } catch (e) { toast(errText(e)); }
+            } }
+        ]);
     }
 
     // ---------------------------------------------------------------- 탭
@@ -1374,7 +1513,8 @@
             field('max_bubbles', '말풍선 최대 개수 (1~8)', { type: 'number', ph: '4' }) +
             field('one_sentence', '말풍선 하나에 한 문장씩', { type: 'bool' }) +
             field('max_chat_replies_per_day', '하루 답장 한도', { type: 'number', ph: '60' }) +
-            field('max_letter_replies', '편지 하나에 답글 한도', { type: 'number', ph: '5' }) + '</div>' +
+            field('max_letter_replies', '편지 하나에 답글 한도', { type: 'number', ph: '5' }) +
+            field('max_note_replies', '노트 하나에 댓글 한도', { type: 'number', ph: '5' }) + '</div>' +
             '<div class="box"><span class="box-t">기억 · 읽을 대화</span>' +
             field('memory_every', '기억 정리 주기 (메시지 N개마다)', { type: 'number', ph: '40' }) +
             field('memory_chars', '기억 길이 (자)', { type: 'number', ph: '600' }) +
@@ -2221,6 +2361,7 @@
             closeChatMenu(true);
             if (k === 'reload') { reloadChat(); toast('새로 읽었어요'); }
             else if (k === 'favs') openFavs();
+            else if (k === 'notes') openNotes();
             else if (k === 'pick') startPick();
             else if (k === 'reset') resetChat();
             else { S.setPage = k === 'settings' ? null : k; stampOpen = null; go('settings'); renderSettings(); }

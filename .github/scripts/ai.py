@@ -127,6 +127,7 @@ DEFAULTS = {
     'one_sentence': False,
     'max_chat_replies_per_day': 60,
     'max_letter_replies': 5,
+    'max_note_replies': 5,
     'memory_every': 40,
     'memory_chars': 600,
     'history': 30,
@@ -342,6 +343,7 @@ def load_store():
     s = load(STORE, {}) or {}
     s.setdefault('chat', [])
     s.setdefault('letters', {})
+    s.setdefault('notes', [])
     s.setdefault('memory', {'summary': '', 'upto': ''})
     OOC[:] = [m.strip() for r in s['chat'] if r.get('from') == 'me'
               for m in OOC_RE.findall(str(r.get('text') or '')) if m.strip()]
@@ -462,6 +464,37 @@ def take_tags(text):
     sleep = bool(SLEEP_MARK.search(text))
     text = SLEEP_MARK.sub('', STATUS_MARK.sub('', text))
     return text, (clip(st[-1].strip('「」"'), 40) if st else None), sleep
+
+
+NOTE_MARK = re.compile(r'\s*\[\[\s*노트\s*[:：]\s*([^|｜\]\n]+?)\s*[|｜]\s*([^\]]+?)\s*\]\]')
+NOTE_RULE = ('- 아주 가끔(정말 남겨 둘 만한 게 생겼을 때만, 대부분의 답에는 붙이지 마) 네 혼잣말 메모장에 노트를 남길 수 있어: '
+             '답 맨 마지막 줄에 [[노트: 제목 | 내용]]. {user}는 채팅에선 이걸 못 보고, 나중에 노트장을 열어야 몰래 볼 수 있어.\n'
+             '  노트는 한국어로, {user}에게 하는 말이 아니라 네 혼잣말 반말 메모야 (~할 것, ~해야지, ~일 텐데). '
+             '할 일·계획(예: 주변 사람에게 시킬 일), {user} 관찰 기록(먹은 것·안 먹은 것·좋아하는 것), 다짐 같은 것. '
+             '제목은 짧게, 내용은 1~3문장, 네 성격이 드러나게.\n'
+             '  아래 노트장에 이미 있는 노트에 덧붙이려면 그 제목을 똑같이 써 (내용은 뒤에 붙어).')
+
+
+def take_notes(text):
+    """[[노트: 제목 | 내용]] 을 떼어 냄 → (남은 글, [(제목, 내용)])"""
+    found = [(clip(t.strip(), 40), b.strip()) for t, b in NOTE_MARK.findall(text) if t.strip() and b.strip()]
+    return NOTE_MARK.sub('', text), found[:2]
+
+
+def notes_ctx(store, cfg):
+    ns = sorted(store.get('notes') or [], key=lambda n: n.get('upd') or n.get('at') or '')[-15:]
+    if not ns:
+        return '(없음)'
+    out = []
+    for n in ns:
+        mine = '네 노트' if n.get('from') == 'ai' else C(cfg, 'user_name') + ' 노트'
+        body = clip(re.sub(r'\s+', ' ', n.get('body') or ''), 120)
+        out.append(f"- [{mine}] {n.get('title') or '(제목 없음)'}: {body}")
+    return '\n'.join(out)
+
+
+def note_patch(found, at, model):
+    return [{'title': t, 'body': b, 'at': at, 'model': model} for t, b in found]
 
 
 def cur_status(store, cfg):
@@ -597,12 +630,14 @@ def make_chat(store, cfg):
     prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. {u}이(가) 메시지를 보냈어. 이어서 답장해.\n\n") +
               f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
               f"# 최근 편지\n{clip((store['letters'].get(max(store['letters'] or [''])) or {}).get('body'), 400) or '(없음)'}\n\n"
+              f"# 노트장\n{notes_ctx(store, cfg)}\n\n"
               f"# 대화 (마지막이 방금 온 메시지)\n{history(store, cfg)}\n\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
               f"{tr_rule(cfg)}\n"
               f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
               f"{names(cfg, SLEEP_RULE)}\n"
+              f"{names(cfg, NOTE_RULE)}\n"
               f"{stamp_rule(cfg, stamps)}"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     if imgs:
@@ -610,9 +645,12 @@ def make_chat(store, cfg):
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
                          think_level=think(cfg, 'chat'), images=imgs, wait=60)   # 메시지는 1분 넘게 붙잡고 있지 않음
     text, status, sleep = take_tags(text)
+    text, found = take_notes(text)
     at = stamp()
     patch = {'chat': make_rows(cfg, text, at, model, stamps),
              'answered_upto': max(r['at'] for r in pending)}
+    if found:
+        patch['notes_add'] = note_patch(found, at, model)
     if status:
         patch['status'] = {'text': status, 'at': at}
     if sleep:
@@ -692,19 +730,24 @@ def make_nudge(store, cfg, force=False):
                        (f"이번엔 네가 먼저 {u}에게 메시지를 보내.\n\n" if C(cfg, 'scene') == 'messenger' else
                         f"이번엔 네가 먼저 {u}에게 말을 걸어 (같이 있으면 옆에서, 떨어져 있으면 메시지로).\n\n")) +
               f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
+              f"# 노트장\n{notes_ctx(store, cfg)}\n\n"
               f"# 대화 (마지막이 가장 최근)\n{history(store, cfg)}\n\n"
               f"# 이번에 보낼 것\n{names(cfg, what)}\n\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
               f"{tr_rule(cfg)}\n"
               f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
+              f"{names(cfg, NOTE_RULE)}\n"
               f"{stamp_rule(cfg, stamps)}"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
                          think_level=think(cfg, 'chat'), wait=60)
     text, status, _ = take_tags(text)
+    text, found = take_notes(text)
     at = stamp()
     patch = {'chat': make_rows(cfg, text, at, model, stamps, {'kind': kind})}
+    if found:
+        patch['notes_add'] = note_patch(found, at, model)
     if status:
         patch['status'] = {'text': status, 'at': at}
     print('선톡 만듦 (' + ('재촉' if kind == 'poke' else '선톡') + ')')
@@ -756,6 +799,45 @@ def make_reply(store, cfg, day):
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'letter'))
     text = re.sub(r'\*[^*\n]+\*', '', text).strip()
     return {'reply': {'date': day, 'item': {'id': new_id('r'), 'from': 'ai', 'text': text, 'at': stamp(), 'model': model}}}
+
+
+# ---------------------------------------------------------------- 노트 댓글 ({user} 노트에 댓글 · {user} 댓글에 답댓)
+def make_note(store, cfg, nid):
+    note = next((n for n in store['notes'] if n.get('id') == nid), None)
+    if not note:
+        sys.exit('그 노트가 없어요.')
+    cms = note.get('comments') or []
+    u = C(cfg, 'user_name')
+    if cms and cms[-1].get('from') == 'me':
+        what = fix_josa(f'{u}이(가) 단 마지막 댓글에 답댓을 달아.')
+    elif note.get('from') == 'me' and not any(c.get('from') == 'ai' for c in cms):
+        what = fix_josa(f'{u}이(가) 쓴 이 노트를 읽고 댓글을 달아.')
+    else:
+        print('달 댓글이 없어요.')
+        return None
+    if sum(1 for c in cms if c.get('from') == 'ai') >= int(C(cfg, 'max_note_replies')):
+        print('이 노트에는 댓글을 더 달지 않아요.')
+        return None
+    owner = '네가 혼자 쓴 메모 (원래 ' + u + '에게 보여 주려던 게 아님)' if note.get('from') == 'ai' else fix_josa(f'{u}이(가) 쓴 노트')
+    thread = '\n'.join(f"{who(cfg, c)}: {c.get('text') or ''}" for c in cms) or '(아직 없음)'
+    t = now()
+    prompt = (f"지금은 {date_label(t.strftime('%Y-%m-%d'))} {t.strftime('%H:%M')}.\n\n"
+              f"# 기억\n{memory(store)}\n\n"
+              f"# 최근 대화\n{history(store, cfg, n=12) or '(없음)'}\n\n"
+              f"# 노트 ({owner})\n제목: {note.get('title') or '(없음)'}\n{note.get('body') or ''}"
+              + ('\n(사진도 붙어 있음)' if note.get('img') else '') + "\n\n"
+              f"# 댓글\n{thread}\n\n"
+              f"# 이번에 쓸 것\n{what}\n"
+              f"- 평소 채팅하듯 {u}에게 하는 말로, 한국어로만. 1~3문장, 댓글 본문만.\n"
+              "- 네 혼잣말 메모를 들켰다면 그에 맞게 (당황하거나, 뻔뻔하거나, 네 성격대로).")
+    text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
+                         temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
+    text, _, _ = take_tags(text)
+    text, _ = take_notes(text)
+    text = TR_MARK.sub('', re.sub(r'\*[^*\n]+\*', '', text)).strip()
+    if not text:
+        return None
+    return {'note_comment': {'note': nid, 'item': {'id': new_id('c'), 'from': 'ai', 'text': text, 'at': stamp(), 'model': model}}}
 
 
 # ---------------------------------------------------------------- 기억 (메시지 N개마다 · 편지 쓸 때 · 버튼)
@@ -826,6 +908,25 @@ def apply(store, patch):
         reps = store['letters'][rp['date']].setdefault('replies', [])
         if rp['item']['id'] not in {x.get('id') for x in reps}:
             reps.append(rp['item'])
+    notes = store.setdefault('notes', [])
+    for a in patch.get('notes_add') or []:            # 같은 제목의 쿄헤이 노트가 있으면 뒤에 덧붙이기
+        key = re.sub(r'\s+', '', a['title'])
+        same = next((n for n in notes if n.get('from') == 'ai' and re.sub(r'\s+', '', n.get('title') or '') == key), None)
+        if same:
+            if a['body'] not in (same.get('body') or ''):
+                same['body'] = ((same.get('body') or '').rstrip() + '\n' + a['body']).strip()
+                same['upd'] = same['edited'] = a['at']
+        else:
+            notes.append({'id': new_id('n'), 'from': 'ai', 'title': a['title'], 'body': a['body'],
+                          'at': a['at'], 'upd': a['at'], 'model': a.get('model'), 'comments': []})
+    nc = patch.get('note_comment')
+    if nc:
+        n = next((x for x in notes if x.get('id') == nc['note']), None)
+        if n is not None:
+            cms = n.setdefault('comments', [])
+            if nc['item']['id'] not in {c.get('id') for c in cms}:
+                cms.append(nc['item'])
+                n['upd'] = nc['item']['at']
     if patch.get('memory'):
         old = store.get('memory') or {}
         if old.get('summary'):
@@ -844,7 +945,7 @@ def apply(store, patch):
 def main():
     global TZ
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'apply'])
+    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'note', 'apply'])
     ap.add_argument('patch', nargs='?')
     ap.add_argument('--date', default='')
     ap.add_argument('--force', action='store_true')
@@ -876,6 +977,8 @@ def main():
         patch = make_letter(store, cfg, a.date or letter_day(), a.force)
     elif a.mode == 'nudge':
         patch = make_nudge(store, cfg, a.force)
+    elif a.mode == 'note':
+        patch = make_note(store, cfg, a.date)
     elif a.mode == 'reply':
         patch = make_reply(store, cfg, a.date or letter_day())
     else:
