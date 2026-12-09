@@ -1209,7 +1209,13 @@
 
     function pageAI(box) {
         var think = [['off', '끄기'], ['low', '낮음'], ['medium', '보통'], ['high', '높음']];
-        box.innerHTML = '<div class="box"><span class="box-t">연결</span>' +
+        box.innerHTML = '<div class="box"><span class="box-t">대화 상황</span>' +
+            field('scene', '쿄헤이랑 어디서 말하는 느낌일까요?', { type: 'select', def: 'mix', options: [
+                ['mix', '알아서 섞기 — 같이 있으면 옆에서, 떨어져 있으면 메신저로'],
+                ['together', '같이 있음 — 늘 옆에서 말하듯이'],
+                ['messenger', '메신저 — 떨어져서 연락하는 사이']],
+                hint: '알아서 섞기는 대화 흐름(나 집 왔어, 학교야 같은 말)을 보고 쿄헤이가 정해요.' }) + '</div>' +
+            '<div class="box"><span class="box-t">연결</span>' +
             field('provider', '어디로 AI를 부를까요?', { type: 'select', def: 'both', options: [['vertex', 'Vertex AI (익스프레스 모드 키)'], ['aistudio', 'Google AI Studio (Gemini API 키)'], ['both', '둘 다 — Vertex 먼저, 막히면 AI Studio']],
                 hint: 'Vertex 키는 Secret <code>VERTEX_API_KEY</code>, AI Studio 키는 <code>GEMINI_API_KEY</code>에 넣어요. 키는 사이트에 절대 저장되지 않아요.' }) + '</div>' +
             '<div class="box"><span class="box-t">모델</span><div class="hint">한 줄에 하나, 위에서부터 시도해요. 이름이 틀리거나 한도가 차면 다음 줄로. AI Studio 모델 목록(또는 Vertex Model Garden)에서 이름을 복사해 넣으세요.</div>' +

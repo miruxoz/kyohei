@@ -118,7 +118,7 @@ def clip(s, n):
 
 # ---------------------------------------------------------------- 설정 (data/config.json — 설정 화면에서 고침)
 DEFAULTS = {
-    'ai_name': 'AI', 'user_name': '나', 'timezone': 'Asia/Seoul',
+    'ai_name': 'AI', 'user_name': '나', 'timezone': 'Asia/Seoul', 'scene': 'mix',
     'prompt': {},
     'models': {'main': [], 'light': []},
     'think': {'chat': 'high', 'letter': 'high'},
@@ -178,14 +178,23 @@ def names(cfg, s):
     return fix_josa(s.replace('{ai}', C(cfg, 'ai_name')).replace('{user}', C(cfg, 'user_name')))
 
 
+SCENES = {      # 설정 → AI → 대화 상황
+    'messenger': '- 지금은 {ai}이(가) {user}와(과) 휴대폰 메신저로 대화하는 상황이야.\n',
+    'together': '- {ai}와(과) {user}는 함께 일상을 보내는 사이고, 지금은 같은 공간에서 옆 사람한테 말하듯이 대화하는 상황이야.\n',
+    'mix': ('- {ai}와(과) {user}는 함께 일상을 보내는 사이야. 대화 흐름을 보고 지금 같이 있는지 떨어져 있는지 판단해서 말해.\n'
+            '- 같이 있을 때(집 등 같은 공간)는 옆 사람한테 말하듯이, 떨어져 있을 때(학교·일·훈련·외출 등)는 메신저로 연락하듯이.\n'
+            '- 어느 쪽인지 애매하면 최근 대화 흐름을 따라가.\n'),
+}
+
+
 def system_prompt(cfg):
     parts = []
     for k, title in PROMPT_PARTS:
         v = P(cfg, k)
         if v:
             parts.append((names(cfg, title) + '\n' if title else '') + names(cfg, v))
-    parts.append(names(cfg, '형식 규칙\n- 지금은 {ai}이(가) {user}와(과) 휴대폰 메신저로 대화하는 상황이야.\n'
-                       '- 행동 묘사(*…*, (웃음) 같은 괄호)는 쓰지 말고, 실제로 보낼 말만 써.\n'
+    parts.append(names(cfg, '형식 규칙\n' + SCENES.get(C(cfg, 'scene'), SCENES['mix']) +
+                       '- 행동 묘사(*…*, (웃음) 같은 괄호)는 쓰지 말고, 실제로 하는 말만 써. 행동은 말 속에서 자연스럽게 드러내 (예: 이리 와 / 무거워, 저리 가).\n'
                        '- 아래 [대화] 안의 [시각] 표시는 참고용이야. 답에는 시각을 붙이지 마.'))
     if OOC:
         parts.append(names(cfg, '{user}의 지시 (OOC · 대화 밖에서 남긴 지시. 여기에 대답하거나 언급하지 말고, 모든 답에 그대로 따를 것. 서로 겹치면 나중 것 우선)\n')
@@ -664,8 +673,9 @@ def make_nudge(store, cfg, force=False):
                 "  2) 뭔가를 보거나 하다가 {user} 생각이 났다는 얘기 (예: 뭐 해? ○○ 봤는데 {user} 생각났어~)\n"
                 "  3) 네 일상 — 지금 시각에 네가 하고 있을 법한 일, 설정에 나오는 주변 사람들 사이에서 방금 있었던 소소한 일\n"
                 "- 지금 시각에 어울리게 (아침이면 막 일어난 느낌 등). 최근 대화와 같은 말 되풀이하지 않기.")
-    prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. 마지막 대화 뒤로 {hours}시간쯤 지났어. "
-                       f"이번엔 네가 먼저 {u}에게 메시지를 보내.\n\n") +
+    prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. 마지막 대화 뒤로 {hours}시간쯤 지났어. " +
+                       (f"이번엔 네가 먼저 {u}에게 메시지를 보내.\n\n" if C(cfg, 'scene') == 'messenger' else
+                        f"이번엔 네가 먼저 {u}에게 말을 걸어 (같이 있으면 옆에서, 떨어져 있으면 메시지로).\n\n")) +
               f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
               f"# 대화 (마지막이 가장 최근)\n{history(store, cfg)}\n\n"
               f"# 이번에 보낼 것\n{names(cfg, what)}\n\n"
