@@ -20,7 +20,8 @@
         round: '말랑 (꼬리 달린 둥근 말풍선)',
         square: '네모 창 (옛날 홈페이지 창)',
         pixel: '도트 (계단 모서리)',
-        dashed: '점선 편지지'
+        dashed: '점선 편지지',
+        image: '카톡 테마 말풍선 그림'
     };
 
     var PATTERNS = {
@@ -203,10 +204,34 @@
         return {
             id: t.id, name: String(t.name || '내 테마').slice(0, 30), deco: String(t.deco || base.deco || '♡').slice(0, 2),
             font: FONTS[t.font] ? t.font : base.font, fs: Math.min(20, Math.max(11, +t.fs || base.fs)),
-            bubble: BUBBLES[t.bubble] ? t.bubble : base.bubble, pattern: PATTERNS[t.pattern] ? t.pattern : base.pattern,
+            bubble: BUBBLES[t.bubble] && (t.bubble !== 'image' || cleanBubbleImg(t.bubbleImg)) ? t.bubble : base.bubble, pattern: PATTERNS[t.pattern] ? t.pattern : base.pattern,
             icons: ICONSETS[t.icons] ? t.icons : base.icons, c: c, base: t.base || base.id, dark: !!t.dark,
             bgImg: t.bgImg && t.bgImg.path ? { path: String(t.bgImg.path), mime: String(t.bgImg.mime || ''), fit: t.bgImg.fit === 'tile' ? 'tile' : 'cover' } : null,
-            iconImg: t.iconImg || {}
+            iconImg: t.iconImg || {}, iconImgOn: t.iconImgOn || {},
+            bubbleImg: cleanBubbleImg(t.bubbleImg), kakao: !!t.kakao
+        };
+    }
+
+    // 카톡 테마 말풍선 그림: 늘어나는 점(sx, sy)·크기(w, h)는 포인트 단위, s = 그림 배율(@2x → 2), pad = 글자 여백 [위, 왼, 아래, 오른]
+    function cleanSide(x) {
+        if (!x || !x.img1 || !x.img1.path) return null;
+        var n = function (v, d) { v = +v; return isFinite(v) && v >= 0 && v < 2000 ? v : d; };
+        var img = function (i) { return i && i.path ? { path: String(i.path), mime: String(i.mime || 'image/png') } : null; };
+        var pad = Array.isArray(x.pad) && x.pad.length === 4 ? x.pad.map(function (v) { return n(v, 10); }) : [10, 12, 8, 12];
+        return { img1: img(x.img1), img2: img(x.img2) || img(x.img1), w: n(x.w, 40), h: n(x.h, 35), sx: n(x.sx, 20), sy: n(x.sy, 17), s: n(x.s, 2) || 2, pad: pad };
+    }
+    function cleanBubbleImg(b) {
+        if (!b) return null;
+        var me = cleanSide(b.me), ai = cleanSide(b.ai);
+        return me && ai ? { me: me, ai: ai } : null;
+    }
+    function bubbleVars(side, x) {           // border-image 로 9조각 늘리기
+        var s = x.s, top = x.sy, left = x.sx, right = Math.max(0, x.w - x.sx - 1), bottom = Math.max(0, x.h - x.sy - 1);
+        return {
+            slice: [top * s, right * s, bottom * s, left * s].map(Math.round).join(' '),
+            bw: [top, right, bottom, left].map(function (v) { return v + 'px'; }).join(' '),
+            pad: [x.pad[0], x.pad[3], x.pad[2], x.pad[1]].map(function (v) { return v + 'px'; }).join(' '),
+            minw: x.w + 'px', minh: x.h + 'px'
         };
     }
 
@@ -219,7 +244,7 @@
         st.setProperty('--fs', t.fs + 'px');
         st.setProperty('--pattern', patternCSS(t.pattern, t.c));
         st.setProperty('--bg-img', 'none');
-        root.dataset.bubble = t.bubble;
+        root.dataset.bubble = t.bubble === 'image' ? 'round' : t.bubble;   // 그림이 다 오면 image 로
         root.dataset.bgfit = t.bgImg ? t.bgImg.fit : '';
         root.dataset.dark = t.dark ? '1' : '';
         root.style.colorScheme = t.dark ? 'dark' : 'light';
@@ -231,15 +256,33 @@
                 if (u && seq === applySeq) st.setProperty('--bg-img', 'url("' + u + '")');
             }).catch(function () {});
         }
-        // 탭 아이콘
+        // 카톡 테마 말풍선 그림
+        if (t.bubble === 'image' && t.bubbleImg && resolveImage) {
+            var sides = [['me', t.bubbleImg.me], ['ai', t.bubbleImg.ai]];
+            Promise.all(sides.map(function (x) {
+                return Promise.all([resolveImage(x[1].img1.path, x[1].img1.mime), resolveImage(x[1].img2.path, x[1].img2.mime)]);
+            })).then(function (urls) {
+                if (seq !== applySeq || !urls.every(function (u) { return u[0] && u[1]; })) return;
+                sides.forEach(function (x, i) {
+                    var v = bubbleVars(x[0], x[1]), k = '--kb-' + x[0] + '-';
+                    st.setProperty(k + 'img1', 'url("' + urls[i][0] + '")');
+                    st.setProperty(k + 'img2', 'url("' + urls[i][1] + '")');
+                    Object.keys(v).forEach(function (n) { st.setProperty(k + n, v[n]); });
+                });
+                root.dataset.bubble = 'image';
+            }).catch(function () {});
+        }
+        // 탭 아이콘 (카톡 테마는 눌린 그림도 따로)
         ['chat', 'letter', 'settings'].forEach(function (tab) {
             var box = document.querySelector('#tabs [data-tab="' + tab + '"] .icon');
             if (!box) return;
-            var im = t.iconImg[tab];
+            var im = t.iconImg[tab], on = t.iconImgOn[tab];
             box.innerHTML = icon(t.icons, tab);
             if (im && im.path && resolveImage) {
-                resolveImage(im.path, im.mime).then(function (u) {
-                    if (u && seq === applySeq) box.innerHTML = '<img class="ico img" alt="" src="' + u + '">';
+                Promise.all([resolveImage(im.path, im.mime), on && on.path ? resolveImage(on.path, on.mime) : '']).then(function (u) {
+                    if (!u[0] || seq !== applySeq) return;
+                    box.innerHTML = '<img class="ico img off' + (u[1] ? ' has-on' : '') + '" alt="" src="' + u[0] + '">' +
+                        (u[1] ? '<img class="ico img on" alt="" src="' + u[1] + '">' : '');
                 }).catch(function () {});
             }
         });

@@ -146,13 +146,13 @@
         }
         return assetCache[p];
     }
-    async function uploadAsset(file, kind) {       // kind: bg | icon | emoji
+    async function uploadAsset(file, kind, maxSide) {       // kind: bg | icon | emoji | raw(크기 그대로)
         var mime = file.type || 'image/png', bytes;
         if (mime === 'image/gif') {
             if (file.size > 2 * 1024 * 1024) throw new Error('GIF는 2MB 이하만 올릴 수 있어요');
             bytes = new Uint8Array(await file.arrayBuffer());       // 움직이는 GIF 그대로
         } else {
-            var max = kind === 'bg' ? 1600 : kind === 'icon' ? 192 : 160;
+            var max = maxSide || (kind === 'bg' ? 1600 : kind === 'icon' ? 192 : 160);
             var bmp = await createImageBitmap(file), s = Math.min(1, max / Math.max(bmp.width, bmp.height));
             var c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
             var ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = kind === 'bg'; ctx.drawImage(bmp, 0, 0, c.width, c.height);
@@ -736,11 +736,191 @@
         };
     }
 
+    // ---------------------------------------------------------------- 카톡 테마(.ktheme) 가져오기
+    //   .ktheme = 이름만 바꾼 zip. 안에 KakaoTalkTheme.css 와 Images/*.png (@2x·@3x)
+    //   그림은 이 기기에서 다시 그려서(깨끗하게) 암호화해 올림. 안 맞는 건 기본 테마(딸기우유 초코)로 채움
+    async function unzipIndex(buf) {
+        var v = new DataView(buf), end = -1;
+        for (var i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+        if (end < 0) throw new Error('압축 파일이 아니에요 (.ktheme 맞나요?)');
+        var n = v.getUint16(end + 10, true), p = v.getUint32(end + 16, true), out = {};
+        for (var k = 0; k < n && p + 46 <= buf.byteLength; k++) {
+            if (v.getUint32(p, true) !== 0x02014b50) break;
+            var nl = v.getUint16(p + 28, true), el = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true);
+            var name = new TextDecoder().decode(new Uint8Array(buf, p + 46, nl));
+            var base = name.split('/').pop().toLowerCase();
+            if (base && !/(^|\/)__MACOSX\//.test(name) && !/^\._/.test(base) && !(v.getUint16(p + 8, true) & 1)) {
+                out[base] = { method: v.getUint16(p + 10, true), csize: v.getUint32(p + 20, true), usize: v.getUint32(p + 24, true), off: v.getUint32(p + 42, true) };
+            }
+            p += 46 + nl + el + cl;
+        }
+        return out;
+    }
+    async function unzipRead(buf, e) {
+        if (!e || e.usize > 20 * 1024 * 1024) return null;                 // 너무 큰 건 안 읽음
+        var v = new DataView(buf);
+        if (v.getUint32(e.off, true) !== 0x04034b50) return null;
+        var start = e.off + 30 + v.getUint16(e.off + 26, true) + v.getUint16(e.off + 28, true);
+        var raw = new Uint8Array(buf, start, e.csize);
+        if (e.method === 0) return raw;
+        if (e.method !== 8) return null;
+        if (typeof DecompressionStream === 'undefined') throw new Error('이 기기에선 압축을 못 풀어요 (iOS 16.4 이상 필요)');
+        var out = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+        return out.length > 20 * 1024 * 1024 ? null : out;
+    }
+    function parseKCSS(text) {
+        var out = {}, re = /([A-Za-z0-9_-]+)\s*\{([^}]*)\}/g, m;
+        text = text.replace(/\/\*[\s\S]*?\*\//g, '');
+        while ((m = re.exec(text))) {
+            var box = out[m[1]] = out[m[1]] || {};
+            m[2].split(';').forEach(function (d) {
+                var i = d.indexOf(':'); if (i < 0) return;
+                box[d.slice(0, i).trim().toLowerCase()] = d.slice(i + 1).trim();
+            });
+        }
+        return out;
+    }
+    function kColor(v) {
+        if (!v) return null;
+        var m = /#([0-9a-f]{3,8})\b/i.exec(v);
+        if (m) {
+            var h = m[1];
+            if (h.length === 3 || h.length === 4) h = h.slice(0, 3).split('').map(function (c) { return c + c; }).join('');
+            return h.length >= 6 ? '#' + h.slice(0, 6).toLowerCase() : null;
+        }
+        m = /rgba?\(\s*(\d+)\D+(\d+)\D+(\d+)/i.exec(v);
+        return m ? '#' + [m[1], m[2], m[3]].map(function (x) { return Math.min(255, +x).toString(16).padStart(2, '0'); }).join('') : null;
+    }
+    function kImage(v) {          // "'chatroomBubbleSend01.png' 20px 20px" → { name, nums: [20, 20] }
+        if (!v) return null;
+        var m = /['"]([^'"]+)['"]/.exec(v); if (!m) return null;
+        var rest = v.slice(m.index + m[0].length), nums = [], r = /(-?\d+(?:\.\d+)?)\s*px/g, x;
+        while ((x = r.exec(rest))) nums.push(+x[1]);
+        return { name: m[1], nums: nums };
+    }
+    function kNums(v) { var r = /(-?\d+(?:\.\d+)?)\s*px/g, x, out = []; while (v && (x = r.exec(v))) out.push(+x[1]); return out; }
+    function lum(hex) {
+        var c = [1, 3, 5].map(function (i) { var v = parseInt(hex.substr(i, 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    }
+    function ink(bgHex) { return lum(bgHex) > 0.33 ? '#111111' : '#ffffff'; }
+
+    async function importKTheme(file, progress) {
+        if (file.size > 40 * 1024 * 1024) throw new Error('파일이 너무 커요 (40MB까지)');
+        var buf = await file.arrayBuffer(), idx = await unzipIndex(buf);
+        var cssBytes = idx['kakaotalktheme.css'] && await unzipRead(buf, idx['kakaotalktheme.css']);
+        if (!cssBytes) throw new Error('KakaoTalkTheme.css 가 없어요. 아이폰용 .ktheme 파일인지 확인해 주세요');
+        var css = parseKCSS(new TextDecoder().decode(cssBytes)), g = function (sel, k) { return (css[sel] || {})[k]; };
+
+        // 그림 찾기: 'a.png' → Images/a@3x.png (배율 3) → a@2x.png (2) → a.png (1)
+        async function pick(ref, fallback) {
+            var name = ((ref && ref.name) || fallback || '').replace(/\.png$/i, '').toLowerCase();
+            if (!name) return null;
+            var tries = [[name + '@3x.png', 3], [name + '@2x.png', 2], [name + '.png', 1]];
+            for (var i = 0; i < tries.length; i++) {
+                var e = idx[tries[i][0]]; if (!e) continue;
+                var bytes = await unzipRead(buf, e); if (!bytes) continue;
+                var blob = new Blob([bytes], { type: 'image/png' });
+                try { var bmp = await createImageBitmap(blob); } catch (err) { continue; }   // 그림이 아니면 건너뜀
+                return { blob: blob, bmp: bmp, s: tries[i][1], nums: (ref && ref.nums) || [] };
+            }
+            return null;
+        }
+        var steps = 0, total = 0;
+        async function put(img, kind, max) {
+            progress(++steps, total);
+            var a = await uploadAsset(new File([img.blob], 'k.png', { type: 'image/png' }), kind, max);
+            return a;
+        }
+        function sample(img, x, y) {        // 말풍선 그림에서 색 하나 뽑기
+            var c = document.createElement('canvas'); c.width = img.bmp.width; c.height = img.bmp.height;
+            var ctx = c.getContext('2d'); ctx.drawImage(img.bmp, 0, 0);
+            var d = ctx.getImageData(Math.min(c.width - 1, Math.max(0, Math.round(x))), Math.min(c.height - 1, Math.max(0, Math.round(y))), 1, 1).data;
+            return d[3] < 40 ? null : '#' + [d[0], d[1], d[2]].map(function (v) { return v.toString(16).padStart(2, '0'); }).join('');
+        }
+
+        // 1) 필요한 그림 모으기
+        var bg = await pick(kImage(g('BackgroundStyle-ChatRoom', '-ios-background-image')), 'chatroomBgImage');
+        var sides = {};
+        for (var side of [['me', 'MessageCellStyle-Send', 'chatroomBubbleSend'], ['ai', 'MessageCellStyle-Receive', 'chatroomBubbleReceive']]) {
+            var r1 = kImage(g(side[1], '-ios-background-image')), r2 = kImage(g(side[1], '-ios-group-background-image'));
+            var i1 = await pick(r1, side[2] + '01'), i2 = await pick(r2, side[2] + '02');
+            if (i1) sides[side[0]] = { i1: i1, i2: i2, pad: kNums(g(side[1], '-ios-title-edgeinsets')), pad2: kNums(g(side[1], '-ios-group-title-edgeinsets')) };
+        }
+        var TAB = { chat: ['chats'], letter: ['friends', 'find', 'browse'], settings: ['more'] }, icons = {};
+        for (var tab of Object.keys(TAB)) {
+            for (var key of TAB[tab]) {
+                var cap = key[0].toUpperCase() + key.slice(1);
+                var nI = await pick(kImage(g('TabBarStyle-Main', '-ios-' + key + '-normal-icon-image')), 'maintabIco' + cap);
+                if (!nI) continue;
+                icons[tab] = { n: nI, on: await pick(kImage(g('TabBarStyle-Main', '-ios-' + key + '-selected-icon-image')), 'maintabIco' + cap + 'Selected') };
+                break;
+            }
+        }
+        total = (bg ? 1 : 0) + Object.keys(sides).reduce(function (a, k) { return a + 1 + (sides[k].i2 ? 1 : 0); }, 0) +
+            Object.keys(icons).reduce(function (a, k) { return a + 1 + (icons[k].on ? 1 : 0); }, 0);
+
+        // 2) 색 읽기 (없으면 기본 테마 색)
+        var base = Theme.PRESETS[0], c = clone(base.c);
+        var set = function (k, v) { if (v) c[k] = v; };
+        var chatBg = kColor(g('BackgroundStyle-ChatRoom', 'background-color'));
+        var mainBg = kColor(g('MainViewStyle-Primary', 'background-color'));
+        set('bg', chatBg || mainBg);
+        set('bar', mainBg || chatBg);
+        set('panel', mainBg || chatBg);
+        set('tab', kColor(g('TabBarStyle-Main', 'background-color')) || kColor(g('InputBarStyle-Chat', 'background-color')) || mainBg);
+        set('text', kColor(g('MainViewStyle-Primary', '-ios-text-color')) || kColor(g('HeaderStyle-Main', '-ios-text-color')));
+        set('sub', kColor(g('MainViewStyle-Primary', '-ios-description-text-color')) || kColor(g('HeaderStyle-Main', '-ios-tab-text-color')));
+        set('meText', kColor(g('MessageCellStyle-Send', '-ios-text-color')));
+        set('aiText', kColor(g('MessageCellStyle-Receive', '-ios-text-color')));
+        var sendBg = kColor(g('InputBarStyle-Chat', '-ios-send-normal-background-color')), sendFg = kColor(g('InputBarStyle-Chat', '-ios-send-normal-foreground-color'));
+        var inputBg = kColor(g('InputBarStyle-Chat', 'background-color'));
+        set('accent', sendBg && sendBg !== inputBg ? sendBg : sendFg);
+        ['me', 'ai'].forEach(function (k) {
+            var x = sides[k]; if (!x) return;
+            var n = x.i1.nums, sx = n[0] != null ? n[0] : x.i1.bmp.width / x.i1.s / 2, sy = n[1] != null ? n[1] : x.i1.bmp.height / x.i1.s / 2;
+            set(k, sample(x.i1, sx * x.i1.s, sy * x.i1.s));
+        });
+        var dark = lum(c.bg) < 0.18;
+        c.line = dark ? '#0b0b14' : '#222222';
+        c.meLine = c.aiLine = c.line;
+        c.accentText = ink(c.accent);
+        if (!kColor(g('MessageCellStyle-Send', '-ios-text-color'))) c.meText = ink(c.me);
+        if (!kColor(g('MessageCellStyle-Receive', '-ios-text-color'))) c.aiText = ink(c.ai);
+        if (!kColor(g('MainViewStyle-Primary', '-ios-text-color')) && dark) { c.text = '#f5f5f7'; c.sub = '#a0a0aa'; }
+        c.shadow = dark ? '#000000' : base.c.shadow;
+        if (dark) { c.p1 = c.p2 = c.p3 = c.sub; }
+
+        // 3) 그림 올리기 (암호화)
+        var name = String(g('ManifestStyle', '-kakaotalk-theme-name') || '').replace(/^['"]|['"]$/g, '').trim() || file.name.replace(/\.[^.]+$/, '');
+        var t = { id: uid('t'), base: 'candy', name: ('카톡 · ' + name).slice(0, 30), deco: '♡', font: base.font, fs: base.fs, icons: 'pixel', kakao: true, dark: dark,
+            pattern: chatBg || bg ? 'plain' : base.pattern, bubble: 'round', c: c, bgImg: null, iconImg: {}, iconImgOn: {}, bubbleImg: null };
+        if (bg) { var a = await put(bg, 'bg'); t.bgImg = { path: a.path, mime: a.mime, fit: 'cover' }; }
+        if (sides.me && sides.ai) {
+            t.bubbleImg = {};
+            for (var k of ['me', 'ai']) {
+                var x = sides[k], s = x.i1.s, w = x.i1.bmp.width / s, h = x.i1.bmp.height / s, n = x.i1.nums;
+                var up1 = await put(x.i1, 'raw', 1024), up2 = x.i2 ? await put(x.i2, 'raw', 1024) : up1;
+                var pad = x.pad.length === 4 ? x.pad : [10, 12, 8, 12];
+                t.bubbleImg[k] = { img1: up1, img2: up2, w: w, h: h, sx: n[0] != null ? n[0] : Math.floor(w / 2), sy: n[1] != null ? n[1] : Math.floor(h / 2), s: s, pad: pad };
+            }
+            t.bubble = 'image';
+        }
+        for (var tb of Object.keys(icons)) {
+            t.iconImg[tb] = await put(icons[tb].n, 'icon', 192);
+            if (icons[tb].on) t.iconImgOn[tb] = await put(icons[tb].on, 'icon', 192);
+        }
+        var keep = Theme.clean(t);
+        var ok = await saveTheme(function (d) { d.mine = (d.mine || []).concat([keep]); d.use = keep.id; }, '카톡 테마 가져오기');
+        if (!ok) throw new Error('테마를 저장하지 못했어요');
+        return { theme: keep, found: { bg: !!bg, bubble: !!t.bubbleImg, icons: Object.keys(icons).length } };
+    }
+
     // ---------------------------------------------------------------- 설정 → 테마
     var editing = null;      // 꾸미는 중인 테마 (저장 전)
     function themeCard(t, on) {
         return '<button type="button" class="tcard' + (on ? ' on' : '') + '" data-theme="' + esc(t.id) + '" style="' + esc(Theme.previewStyle(t)) + '">' +
-            (t.dark ? '<span class="badge">다크</span>' : '') + '<span class="tp"><i class="a">안녕 ' + esc(t.deco || '♡') + '</i><i class="m">응!</i></span>' +
+            (t.kakao ? '<span class="badge">카톡</span>' : t.dark ? '<span class="badge">다크</span>' : '') + '<span class="tp"><i class="a">안녕 ' + esc(t.deco || '♡') + '</i><i class="m">응!</i></span>' +
             '<span class="tn"><span>' + esc(t.name) + '</span><span>' + (on ? '✓' : '') + '</span></span></button>';
     }
     async function saveTheme(mutate, msg) {
@@ -756,7 +936,9 @@
         var cur = S.theme.use;
         box.innerHTML = '<div class="hint">LINE 着せかえ처럼 테마를 통째로 갈아입혀요. 누르면 바로 바뀌어요.</div>' +
             '<div class="tgrid">' + allThemes().map(function (t) { return themeCard(t, t.id === cur); }).join('') + '</div>' +
-            '<div class="btns"><button type="button" class="btn main" id="btn-t-edit">🎀 지금 테마 꾸미기</button></div>' +
+            '<div class="btns"><button type="button" class="btn main" id="btn-t-edit">🎀 지금 테마 꾸미기</button><button type="button" class="btn" id="btn-kt">💛 카톡 테마(.ktheme) 불러오기</button></div>' +
+            '<input type="file" id="file-kt" hidden>' +
+            '<div class="hint">아이폰용 카톡 테마 파일을 고르면 배경·말풍선·탭 아이콘 그림과 색을 읽어서 새 테마로 만들어요. 그림은 암호화해서 저장돼요.</div>' +
             '<div class="box"><span class="box-t">다크 모드</span><label class="f"><span>기기가 다크 모드일 때</span><select id="t-dark"><option value="same">지금 테마 그대로</option>' +
             allThemes().map(function (t) { return '<option value="' + esc(t.id) + '"' + (S.theme.dark === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select></label></div>' +
             '<div class="box"><span class="box-t">GIF 이모지</span><div class="hint">메시지에 <code>:이름:</code>이라고 쓰면 그림으로 보여요 (예: <code>:하트:</code>). 쿄헤이도 같은 이름을 쓰면 그림이 돼요.</div>' +
@@ -765,6 +947,21 @@
             }).join('') + '</div><div class="f-row" style="margin-top:12px"><input type="text" id="em-name" placeholder="이름 (예: 하트)"><button type="button" class="btn" id="btn-em">그림 고르기</button></div>' +
             '<input type="file" id="file-em" accept="image/*" hidden></div>';
         $('#t-dark').value = S.theme.dark || 'same';
+        $('#btn-kt').onclick = function () { $('#file-kt').click(); };
+        $('#file-kt').onchange = async function (e) {
+            var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+            var btn = $('#btn-kt'); btn.disabled = true;
+            toast('테마 파일 여는 중…', 60000);
+            try {
+                var r = await importKTheme(f, function (i, n) { toast('테마 그림 올리는 중… ' + i + ' / ' + n, 60000); });
+                var miss = [];
+                if (!r.found.bg) miss.push('배경');
+                if (!r.found.bubble) miss.push('말풍선');
+                if (r.found.icons < 3) miss.push('탭 아이콘 ' + (3 - r.found.icons) + '개');
+                toast('「' + r.theme.name + '」 테마를 입었어요 ♡' + (miss.length ? ' (' + miss.join('·') + ' 자리는 기본 테마로 채웠어요)' : ''), 4500);
+                renderSettings();
+            } catch (err) { toast('못 불러왔어요: ' + errText(err), 4500); btn.disabled = false; }
+        };
         box.onclick = async function (e) {
             var c = e.target.closest('[data-theme]');
             if (c) { var id = c.dataset.theme; S.theme.use = id; applyTheme(); renderSettings(); saveTheme(function (d) { d.use = id; }); return; }
@@ -774,7 +971,7 @@
         $('#t-dark').onchange = function () { var v = this.value; S.theme.dark = v; applyTheme(); saveTheme(function (d) { d.dark = v; }); };
         $('#btn-t-edit').onclick = function () {
             var t = clone(findTheme(S.theme.use) || Theme.PRESETS[0]);
-            if (!(S.theme.mine || []).some(function (m) { return m.id === t.id; })) { t.base = t.id; t.id = uid('t'); t.name = t.name + ' (내 꾸밈)'; t.iconImg = {}; }
+            if (!(S.theme.mine || []).some(function (m) { return m.id === t.id; })) { t.base = t.id; t.id = uid('t'); t.name = t.name + ' (내 꾸밈)'; t.iconImg = {}; t.iconImgOn = {}; }
             editing = t; renderSettings();
         };
         $('#btn-em').onclick = function () {
@@ -801,6 +998,7 @@
         var chips = function (key, map) {
             return '<div class="chips" data-chips="' + key + '">' + Object.keys(map).map(function (k) { return '<button type="button" data-v="' + k + '" class="' + (t[key] === k ? 'on' : '') + '">' + esc(map[k]) + '</button>'; }).join('') + '</div>';
         };
+        var bubbles = {}; Object.keys(Theme.BUBBLES).forEach(function (k) { if (k !== 'image' || t.bubbleImg) bubbles[k] = Theme.BUBBLES[k]; });
         var fonts = {}; Object.keys(Theme.FONTS).forEach(function (k) { fonts[k] = Theme.FONTS[k].name; });
         var iconRow = function (tab, label) {
             var im = (t.iconImg || {})[tab];
@@ -810,7 +1008,7 @@
         box.innerHTML = '<div class="hint">바꾸는 대로 바로 보여요. 다 꾸미면 맨 아래 <b>테마 저장</b>.</div>' +
             '<div class="box"><span class="box-t">이름</span><input type="text" id="te-name" value="' + esc(t.name) + '"><div class="f-row" style="margin-top:10px"><span>꾸밈 글자</span><input type="text" id="te-deco" value="' + esc(t.deco || '♡') + '" style="width:70px"></div></div>' +
             '<div class="box"><span class="box-t">글꼴</span>' + chips('font', fonts) + '<label class="f" style="margin-top:14px"><span>글자 크기 <b id="te-fs-v">' + t.fs + '</b>px</span><input type="range" id="te-fs" min="11" max="20" step="1" value="' + t.fs + '" style="width:100%"></label></div>' +
-            '<div class="box"><span class="box-t">말풍선 모양</span>' + chips('bubble', Theme.BUBBLES) + '</div>' +
+            '<div class="box"><span class="box-t">말풍선 모양</span>' + chips('bubble', bubbles) + '</div>' +
             '<div class="box"><span class="box-t">배경</span>' + chips('pattern', Theme.PATTERNS) +
             '<div class="hint" style="margin-top:14px">내 사진을 배경으로 (움직이는 GIF도 OK · 무늬 위에 깔려요)</div><div class="btns"><button type="button" class="btn small" id="te-bg">' + (t.bgImg ? '배경 사진 바꾸기' : '배경 사진 고르기') + '</button>' +
             (t.bgImg ? '<button type="button" class="btn small" id="te-bg-fit">' + (t.bgImg.fit === 'tile' ? '바둑판 → 꽉 차게' : '꽉 차게 → 바둑판') + '</button><button type="button" class="btn small danger" id="te-bg-del">배경 사진 빼기</button>' : '') + '</div></div>' +
@@ -840,20 +1038,20 @@
         var fit = $('#te-bg-fit'); if (fit) fit.onclick = function () { t.bgImg.fit = t.bgImg.fit === 'tile' ? 'cover' : 'tile'; live(); renderSettings(); };
         var bdel = $('#te-bg-del'); if (bdel) bdel.onclick = function () { t.bgImg = null; live(); renderSettings(); };
         $$('[data-icup]', box).forEach(function (b) { b.onclick = function () { upFor = b.dataset.icup; $('#te-file').click(); }; });
-        $$('[data-icdel]', box).forEach(function (b) { b.onclick = function () { delete t.iconImg[b.dataset.icdel]; live(); renderSettings(); }; });
+        $$('[data-icdel]', box).forEach(function (b) { b.onclick = function () { delete t.iconImg[b.dataset.icdel]; if (t.iconImgOn) delete t.iconImgOn[b.dataset.icdel]; live(); renderSettings(); }; });
         $('#te-file').onchange = async function (e) {
             var f = e.target.files[0]; e.target.value = ''; if (!f || !upFor) return;
             toast('올리는 중…', 8000);
             try {
                 var a = await uploadAsset(f, upFor === 'bg' ? 'bg' : 'icon');
                 if (upFor === 'bg') t.bgImg = { path: a.path, mime: a.mime, fit: (t.bgImg && t.bgImg.fit) || 'cover' };
-                else { t.iconImg = t.iconImg || {}; t.iconImg[upFor] = a; }
+                else { t.iconImg = t.iconImg || {}; t.iconImg[upFor] = a; if (t.iconImgOn) delete t.iconImgOn[upFor]; }
                 toast('올렸어요. 테마 저장을 눌러야 남아요'); live(); renderSettings();
             } catch (err) { toast(errText(err), 3000); }
         };
         $('#te-cancel').onclick = function () { editing = null; applyTheme(); renderSettings(); };
         $('#te-save').onclick = async function () {
-            var keep = Theme.clean(t); keep.iconImg = t.iconImg || {};
+            var keep = Theme.clean(t);
             if (await saveTheme(function (d) {
                 d.mine = (d.mine || []).filter(function (m) { return m.id !== keep.id; }); d.mine.push(keep); d.use = keep.id;
             }, '테마 꾸미기')) { editing = null; toast('테마를 저장했어요 ♡'); renderSettings(); }
