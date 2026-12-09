@@ -674,7 +674,8 @@
     // rows → HTML (채팅 · 보관함 · 편지 답장에 같이 씀)
     function rowsHTML(rows, opts) {
         opts = opts || {};
-        var out = [], answered = S.chat.answered_upto || '';
+        var out = [], answered = S.chat.answered_upto || '', lastRead = '';
+        if (!opts.noRead && answered) rows.forEach(function (r) { if (r.from === 'me' && r.at <= answered) lastRead = r.id; });   // 읽음은 읽은 것 중 맨 마지막 하나에만
         rows.forEach(function (r, i) {
             var prev = rows[i - 1], next = rows[i + 1];
             if (!opts.noDays && (!prev || prev.at.slice(0, 10) !== r.at.slice(0, 10))) out.push('<div class="day">' + dayLabel(r.at) + '</div>');
@@ -689,10 +690,8 @@
             var showTime = !sameGroup(r, next);
             var gap = prev && prev.from !== r.from;
             var meta = '';
-            if (showTime) {
-                var read = r.from === 'me' && !opts.noRead && answered && r.at <= answered;
-                meta = '<span class="meta">' + (read ? '<span class="read">읽음</span><br>' : '') + timeLabel(r.at) + '</span>';
-            }
+            var read = lastRead && r.id === lastRead;
+            if (showTime || read) meta = '<span class="meta">' + (read ? '<span class="read">읽음</span>' + (showTime ? '<br>' : '') : '') + (showTime ? timeLabel(r.at) : '') + '</span>';
             var retry = r.from === 'me' && S.failed[r.id] && !opts.noRead ? '<button type="button" class="retry" data-retry="1" aria-label="다시 요청">↻</button>' : '';
             out.push('<div class="row ' + r.from + (gap ? ' gap' : '') + '" data-row="' + esc(r.id) + '">' +
                 (r.from === 'ai' ? (head ? avatarHTML() : '<span class="av blank"></span>') : '') +
