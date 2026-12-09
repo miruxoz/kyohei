@@ -622,6 +622,19 @@
     // 한 사람이 같은 분(minute)에 보낸 묶음
     function sameGroup(a, b) { return a && b && a.from === b.from && a.at.slice(0, 16) === b.at.slice(0, 16); }
 
+    // 해석에 카오모지가 빠졌으면 원문 것을 뒤에 붙여 주기 (예: (*´艸`) / ٩(◕‿◕)۶)
+    var KAO = /(?:[٩ヾ\\o]|[^\s\p{L}\p{N}、。，,.!?！？…])*[(（][^()（）\n]{1,16}[)）](?:[۶ﻭノﾉシ/o]|[^\s\p{L}\p{N}、。，,.!?！？…(（])*/gu;
+    function trOf(r) {
+        var tr = String(r.tr || ''), add = [];
+        (String(r.text || '').match(KAO) || []).forEach(function (k) {
+            var mid = k.replace(/^[^(（]*[(（]|[)）][^)）]*$/g, '');
+            if (!/[^\p{L}\p{N}\s]/u.test(mid)) return;          // (笑)처럼 글자만 든 괄호는 카오모지 아님
+            k = k.trim();
+            if (tr.indexOf(k) < 0 && add.indexOf(k) < 0) add.push(k);
+        });
+        return add.length ? tr.replace(/\s+$/, '') + ' ' + add.join(' ') : tr;
+    }
+
     function bubbleHTML(r, opts) {
         var raw = String(r.text || ''), shown = r.from === 'me' ? stripOOC(raw) : raw, inner, cls = 'bub';
         if (r.stamp) { cls += ' stamp'; inner = stampImg(r.stamp, 'stamp-img'); opts = null; }
@@ -635,7 +648,7 @@
             var cap = PHOTO_RE.exec(raw.trim())[1];
             inner = '<span class="pcard ' + (/풍경|노을|하늘|바다|창밖|거리|가로|야경|경기장/.test(cap) ? 'land' : '') + '"><span class="cam">📷</span><span class="cap">' + fmt(cap) + '</span></span>';
         } else if (r.from === 'ai' && r.tr) {               // 일본어 말풍선: 가 = 해석만 / あ = 원문 + 구분선 + 해석
-            inner = S.lang === 'ja' ? '<span class="ja">' + fmt(shown) + '</span><span class="tr-sep"></span><span class="tr-ko">' + fmt(r.tr) + '</span>' : fmt(r.tr);
+            inner = S.lang === 'ja' ? '<span class="ja">' + fmt(shown) + '</span><span class="tr-sep"></span><span class="tr-ko">' + fmt(trOf(r)) + '</span>' : fmt(trOf(r));
             if (S.lang === 'ja') cls += ' dual';
         } else inner = fmt(shown);
         if (opts && opts.tail) cls += ' tail';
@@ -888,8 +901,8 @@
                 var t = await editBox('말풍선 고치기', r.text || ''); if (t == null) return;
                 patchRow(r.id, function (x) { x.text = t; }, '수정');
             } },
-            r.stamp ? null : { label: '⎘ 복사', fn: function () { copy(r.from === 'me' ? stripOOC(r.text) || r.text : r.tr && S.lang === 'ko' ? r.tr : r.text); } },
-            r.tr && !r.stamp ? { label: S.lang === 'ko' ? 'あ 원문 복사' : '가 해석 복사', fn: function () { copy(S.lang === 'ko' ? r.text : r.tr); } } : null,
+            r.stamp ? null : { label: '⎘ 복사', fn: function () { copy(r.from === 'me' ? stripOOC(r.text) || r.text : r.tr && S.lang === 'ko' ? trOf(r) : r.text); } },
+            r.tr && !r.stamp ? { label: S.lang === 'ko' ? 'あ 원문 복사' : '가 해석 복사', fn: function () { copy(S.lang === 'ko' ? r.text : trOf(r)); } } : null,
             { label: '✕ 삭제', fn: async function () {
                 if (!(await confirmBox('이 말풍선을 지울까요?', '삭제'))) return;
                 S.chat.chat = S.chat.chat.filter(function (x) { return x.id !== r.id; }); renderChat();
@@ -925,7 +938,7 @@
         if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(function () { el.classList.remove('flash'); }, 3000); }
     }
     function hitHTML(r, q) {
-        var t = r.from === 'me' ? stripOOC(r.text) : r.tr && S.lang === 'ko' ? r.tr : String(r.text || '');
+        var t = r.from === 'me' ? stripOOC(r.text) : r.tr && S.lang === 'ko' ? trOf(r) : String(r.text || '');
         var h = esc(t || (r.stamp ? '(스탬프: ' + r.stamp.mean + ')' : r.img ? '(사진)' : '(OOC)'));
         if (q) h = h.split(esc(q)).join('<mark>' + esc(q) + '</mark>');
         return '<button type="button" class="hit" data-jump="' + esc(r.id) + '"><small>' + (r.from === 'ai' ? esc(aiName()) : '나') + ' · ' +
