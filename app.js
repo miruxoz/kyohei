@@ -1654,8 +1654,38 @@
     var editing = null;      // 꾸미는 중인 테마 (저장 전)
     function themeCard(t, on) {
         return '<button type="button" class="tcard' + (on ? ' on' : '') + '" data-theme="' + esc(t.id) + '" style="' + esc(Theme.previewStyle(t)) + '">' +
-            (t.kakao ? '<span class="badge">카톡</span>' : t.dark ? '<span class="badge">다크</span>' : '') + '<span class="tp"><i class="a">안녕 ' + esc(t.deco || '♡') + '</i><i class="m">응!</i></span>' +
-            '<span class="tn"><span>' + esc(t.name) + '</span><span>' + (on ? '✓' : '') + '</span></span></button>';
+            (t.kakao ? '<span class="badge">카톡</span>' : t.dark ? '<span class="badge">다크</span>' : '') +
+'<span class="tp"><i class="a">안녕 ' + esc(t.deco || '♡') + '</i><i class="m">응!</i></span>' +
+            '<span class="tn"><span>' + esc(t.name) + '</span><span>' + (on ? '✓' : '') +
+            (isMine(t.id) ? '<span class="tdel" role="button" aria-label="테마 지우기" data-tdel="' + esc(t.id) + '">✕</span>' : '') + '</span></span></button>';
+    }
+    function isMine(id) { return (S.theme.mine || []).some(function (x) { return x.id === id; }); }
+    function themePaths(o, out) {           // 테마 안의 그림 파일 경로 모으기
+        out = out || [];
+        if (o && typeof o === 'object') Object.keys(o).forEach(function (k) {
+            if (k === 'path' && typeof o[k] === 'string' && /^data\//.test(o[k])) out.push(o[k]); else themePaths(o[k], out);
+        });
+        return out;
+    }
+    async function deleteTheme(id) {
+        var t = (S.theme.mine || []).filter(function (x) { return x.id === id; })[0]; if (!t) return;
+        if (!(await confirmBox('「' + t.name + '」 테마를 지울까요? 이 테마의 그림 파일도 같이 지워져요.', '지우기'))) return;
+        toast('테마 지우는 중…', 60000);
+        var ok = await saveTheme(function (d) {
+            d.mine = (d.mine || []).filter(function (x) { return x.id !== id; });
+            if (d.use === id) d.use = 'candy';
+            if (d.dark === id) d.dark = 'same';
+        }, '테마 지우기');
+        if (!ok) return;
+        var keep = JSON.stringify(S.theme.mine || []);          // 다른 테마가 같이 쓰는 그림은 남기기
+        var gone = themePaths(t).filter(function (p, i, a) { return a.indexOf(p) === i && keep.indexOf('"' + p + '"') < 0; });
+        for (var i = 0; i < gone.length; i++) {
+            try {
+                var meta = await Core.api('/contents/' + gone[i] + '?ref=main');
+                await Core.api('/contents/' + gone[i], { method: 'DELETE', body: { message: '테마 그림 지우기', sha: meta.sha, branch: 'main' } });
+            } catch (e) { /* 이미 없으면 그냥 넘어가기 */ }
+        }
+        toast('테마를 지웠어요'); renderSettings();
     }
     async function saveTheme(mutate, msg) {
         try {
@@ -1767,6 +1797,8 @@
                 } catch (err) { toast('못 지웠어요: ' + errText(err), 3500); }
                 return;
             }
+            var td = e.target.closest('[data-tdel]');
+            if (td) { e.stopPropagation(); deleteTheme(td.dataset.tdel); return; }
             var c = e.target.closest('[data-theme]');
             if (c) { var id = c.dataset.theme; S.theme.use = id; applyTheme(); renderSettings(); saveTheme(function (d) { d.use = id; }); return; }
             var del = e.target.closest('[data-emdel]');

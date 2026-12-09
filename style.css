@@ -347,6 +347,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .tcard .tp .m { background: var(--me); color: var(--meText); align-self: flex-end; }
 .tcard .tn { padding: 8px 10px; font-size: 12px; display: flex; justify-content: space-between; gap: 6px; }
 .tcard .tn span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tcard .tn > span:last-child { display: flex; align-items: center; gap: 6px; flex: none; }
+.tcard .tdel { width: 20px; height: 20px; margin: -2px -2px -2px 0; border-radius: 50%; display: grid; place-items: center; background: var(--fill); color: var(--sub); font-size: 10px; line-height: 1; }
 .tcard .badge { position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,.45); color: #fff; border-radius: 999px; font-size: 10px; padding: 1px 7px; }
 .fonts { border-radius: 14px; background: var(--fill); overflow: hidden; }
 .font-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--sep); }
