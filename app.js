@@ -1958,7 +1958,21 @@
             t.iconImg[tb] = await put(icons[tb].n, 'icon', 192);
             if (icons[tb].on) t.iconImgOn[tb] = await put(icons[tb].on, 'icon', 192);
         }
+        total += extra.length;
         for (var xi = 0; xi < extra.length; xi++) t.iconImg['m' + (xi + 1)] = await put(extra[xi], 'icon', 192);
+        // 잠금 화면 그림: 입력 칸 그림 하나 → 알림 버튼 / 제일 큰 그림 → 비어 있는 화면
+        var pass = Object.keys(idx).filter(function (k) { return /passcode/.test(k) && /\.png$/.test(k); })
+            .map(function (k) { return k.replace(/(@[23]x)?\.png$/, ''); }).filter(function (k, i, a) { return a.indexOf(k) === i; });
+        var bullet = pass.filter(function (k) { return /code0?1/.test(k) && /select/.test(k); })[0] || pass.filter(function (k) { return /code0?1/.test(k); })[0];
+        var bullImg = bullet && await pick(null, bullet);
+        if (bullImg) { total++; t.iconImg.m3 = await put(bullImg, 'icon', 192); }
+        var bigImg = null;
+        for (var pk of pass) {
+            if (/code\d|bg|background/.test(pk)) continue;
+            var im = await pick(null, pk);
+            if (im && (!bigImg || im.bmp.width * im.bmp.height / (im.s * im.s) > bigImg.bmp.width * bigImg.bmp.height / (bigImg.s * bigImg.s))) bigImg = im;
+        }
+        if (bigImg) { total++; t.emptyImg = await put(bigImg, 'icon', 480); }
         var keep = Theme.clean(t);
         var ok = await saveTheme(function (d) { d.mine = (d.mine || []).concat([keep]); d.use = keep.id; }, '카톡 테마 가져오기');
         if (!ok) throw new Error('테마를 저장하지 못했어요');

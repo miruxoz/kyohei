@@ -208,6 +208,7 @@
             icons: ICONSETS[t.icons] ? t.icons : base.icons, c: c, base: t.base || base.id, dark: !!t.dark,
             bgImg: t.bgImg && t.bgImg.path ? { path: String(t.bgImg.path), mime: String(t.bgImg.mime || ''), fit: t.bgImg.fit === 'tile' ? 'tile' : 'cover' } : null,
             iconImg: t.iconImg || {}, iconImgOn: t.iconImgOn || {},
+            emptyImg: t.emptyImg && t.emptyImg.path ? { path: String(t.emptyImg.path), mime: String(t.emptyImg.mime || '') } : null,
             bubbleImg: cleanBubbleImg(t.bubbleImg), kakao: !!t.kakao
         };
     }
@@ -311,6 +312,13 @@
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', t.c.bg);
         document.querySelectorAll('[data-deco]').forEach(function (el) { el.textContent = t.deco; });
+        st.setProperty('--empty-img', 'none'); root.dataset.empty = '';      // 비어 있을 때 띄우는 큰 그림 (카톡 잠금 화면 그림)
+        if (t.emptyImg && resolveImage) {
+            resolveImage(t.emptyImg.path, t.emptyImg.mime).then(function (u) {
+                if (!u || seq !== applySeq) return;
+                st.setProperty('--empty-img', 'url("' + u + '")'); root.dataset.empty = '1';
+            }).catch(function () {});
+        }
         if (t.bgImg && resolveImage) {
             resolveImage(t.bgImg.path, t.bgImg.mime).then(function (u) {
                 if (!u || seq !== applySeq) return;
