@@ -8,14 +8,17 @@
 name: ai
 
 on:
+  # 선톡: 한국 시각 아침 6시 ~ 밤 11시대, 한 시간에 한 번 깨어나서 보낼지 판단 (GitHub 사정으로 늦거나 건너뛸 때도 있음)
+  schedule:
+    - cron: '23 21-23,0-14 * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'chat = 답장 · letter = 오늘 편지 · reply = 편지 답글 · memory = 기억 다시 정리'
+        description: 'chat = 답장 · letter = 오늘 편지 · reply = 편지 답글 · memory = 기억 다시 정리 · nudge = 선톡 (force 켜면 조건 무시하고 바로)'
         required: true
         default: chat
         type: choice
-        options: [chat, letter, reply, memory]
+        options: [chat, letter, reply, memory, nudge]
       date:
         description: '편지 날짜 YYYY-MM-DD (비우면 오늘)'
         required: false
@@ -32,7 +35,7 @@ permissions:
 
 # 한 번에 하나씩 (메시지 여러 번 보내도 차례로)
 concurrency:
-  group: ai
+  group: ${{ github.event_name == 'schedule' && 'ai-nudge' || 'ai' }}    # 선톡이 기다리던 답장 요청을 밀어내지 않게 따로 줄 섬
   cancel-in-progress: false
 
 jobs:
@@ -49,7 +52,7 @@ jobs:
       VERTEX_API_KEY_3: ${{ secrets.VERTEX_API_KEY_3 }}
       VERTEX_API_KEY_4: ${{ secrets.VERTEX_API_KEY_4 }}
       VAULT_KEY: ${{ secrets.VAULT_KEY }}
-      MODE: ${{ inputs.mode }}
+      MODE: ${{ inputs.mode || 'nudge' }}
       DAY: ${{ inputs.date }}
       FORCE: ${{ inputs.force }}
     steps:

@@ -21,7 +21,7 @@
     var S = {
         chat: EMPTY(), conf: {}, draft: {}, theme: { use: 'candy', dark: 'night', mine: [], emoji: [] }, push: null,
         tab: 'chat', shown: 200, running: false, again: false, timer: null, saving: [], failed: {}, openTr: {}, letterBusy: {},
-        letterOpen: null, setPage: null, loaded: false
+        letterOpen: null, setPage: null, loaded: false, hide: {}, revealT: null, lastType: 0
     };
 
     // ---------------------------------------------------------------- 작은 도구
@@ -341,26 +341,52 @@
     function toBottom() { log.scrollTop = log.scrollHeight; requestAnimationFrame(function () { log.scrollTop = log.scrollHeight; }); }
     function renderChatSoon() { if (renderQueued) return; renderQueued = true; requestAnimationFrame(function () { renderQueued = false; renderChat(); }); }
     function renderChat(stick) {
-        var rows = S.chat.chat || [], start = Math.max(0, rows.length - S.shown);
+        var rows = (S.chat.chat || []).filter(function (r) { return !S.hide[r.id]; }), start = Math.max(0, rows.length - S.shown);
         var wasBottom = stick || nearBottom(), fromBottom = log.scrollHeight - log.scrollTop;
         var html = start > 0 ? '<button type="button" class="more" id="more">▲ 이전 대화 더 보기</button>' : '';
         if (!rows.length) html += '<div class="empty">' + esc(aiName()) + '에게 첫 메시지를 보내 보세요</div>';
         html += rowsHTML(rows.slice(start));
-        if (S.running) html += '<div class="row ai gap">' + avatarHTML() + '<div class="col"><div class="line"><div class="bub tail"><span class="typing-dots"><i></i><i></i><i></i></span></div></div></div></div>';
+        if (S.running || revealing()) html += '<div class="row ai gap">' + avatarHTML() + '<div class="col"><div class="line"><div class="bub tail"><span class="typing-dots"><i></i><i></i><i></i></span></div></div></div></div>';
         log.innerHTML = html;
         $$('[data-row]', log).forEach(function (el) {         // 처음 그릴 땐 그냥, 그 뒤에 새로 생긴 말풍선만 톡
             var id = el.dataset.row;
             if (S.seen && !S.seen[id]) el.classList.add('pop');
         });
-        if (rows.length) { S.seen = S.seen || {}; rows.forEach(function (r) { S.seen[r.id] = 1; }); }
+        if (rows.length) { S.seen = S.seen || {}; rows.forEach(function (r) { S.seen[r.id] = 1; }); }   // 숨겨 둔 말풍선은 나올 때 톡
         loadPics(log);
         if (wasBottom) toBottom(); else log.scrollTop = log.scrollHeight - fromBottom;
         renderTop();
     }
     function renderTop() {
         $('#top-name').textContent = aiName();
-        $('#top-status').textContent = S.running ? '입력 중…' : (S.conf.ai_status || S.conf.ai_full || '');
+        $('#top-status').textContent = S.running || revealing() ? '입력 중…' : aiStatus();
     }
+    // 상태 메시지: 쿄헤이가 바꾼 것(chat.json 의 status)과 내가 설정에서 쓴 것 중 나중 것
+    function aiStatus() {
+        var st = S.chat.status || {};
+        if (st.text && (!S.conf.ai_status || String(st.at || '') > String(S.conf.ai_status_at || ''))) return st.text;
+        return S.conf.ai_status || S.conf.ai_full || '';
+    }
+
+    // ---------------------------------------------------------------- 쿄헤이 말풍선 하나씩 쪼르르
+    // 기다리던 답장이 왔을 때만: 첫 말풍선은 바로, 나머지는 '입력 중' 점을 보여 주다가 글 길이만큼 쉬고 하나씩
+    function revealing() { for (var k in S.hide) return true; return false; }
+    function adoptNew(data) {
+        var before = {}; (S.chat.chat || []).forEach(function (r) { before[r.id] = 1; });
+        adopt(data);
+        if (!S.seen || document.visibilityState !== 'visible') return;
+        var fresh = (S.chat.chat || []).filter(function (r) { return r.from === 'ai' && !before[r.id] && !S.hide[r.id]; });
+        fresh.slice(1).forEach(function (r) { S.hide[r.id] = 1; });
+        if (fresh.length > 1) revealNext();
+    }
+    function revealNext() {
+        clearTimeout(S.revealT);
+        var next = (S.chat.chat || []).filter(function (r) { return S.hide[r.id]; })[0];
+        if (!next) { S.hide = {}; return; }
+        var len = String(next.text || '').length;
+        S.revealT = setTimeout(function () { delete S.hide[next.id]; renderChat(); revealNext(); }, Math.min(1800, Math.max(700, 450 + len * 35)));
+    }
+    function revealAll() { clearTimeout(S.revealT); if (revealing()) { S.hide = {}; renderChat(); } }
     function adopt(data) {
         if (!data) return;
         data.chat = data.chat || []; data.letters = data.letters || {}; data.memory = data.memory || { summary: '', upto: '' };
@@ -397,7 +423,14 @@
         job.catch(function () {}).then(function () { S.saving = S.saving.filter(function (j) { return j !== job; }); });
         if (!oocOnly) schedule();
     }
-    function schedule() { clearTimeout(S.timer); S.timer = setTimeout(kick, 4000); }
+    // 마지막으로 보낸 뒤 7초 기다렸다가 답장 요청. 입력 칸에 글을 쓰는 중이면 더 기다림 (20초 넘게 손을 멈추면 그냥 요청)
+    var WAIT_SEND = 7000, WAIT_IDLE = 20000;
+    function schedule() { clearTimeout(S.timer); S.timer = setTimeout(tryKick, WAIT_SEND); }
+    function tryKick() {
+        var ta = $('#input');
+        if (ta && ta.value.trim() && Date.now() - S.lastType < WAIT_IDLE) { S.timer = setTimeout(tryKick, 1500); return; }
+        kick();
+    }
     async function kick() {
         clearTimeout(S.timer); S.timer = null;
         if (S.running) { S.again = true; return; }
@@ -408,7 +441,7 @@
             var old = S.chat.updated_at;
             var res = await Core.runAI('chat');
             if (res !== 'failure') {
-                adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old, res === 'success' ? 6 : 1));
+                adoptNew(await Core.reloadUntilChanged(CHAT, EMPTY(), old, res === 'success' ? 6 : 1));
                 renderChat();
                 if (!answered(mine)) await waitReply(mine);     // 아직 안 보이면 조금 더 지켜보기
             }
@@ -436,7 +469,7 @@
         for (var i = 0; i < 36 && !answered(mine); i++) {
             await new Promise(function (r) { setTimeout(r, 10000); });
             if (document.visibilityState !== 'visible') { i--; continue; }   // 화면 꺼져 있으면 기다리기만
-            try { adopt((await Core.readJSON(CHAT, EMPTY())).data); renderChat(); } catch (e) {}
+            try { adoptNew((await Core.readJSON(CHAT, EMPTY())).data); renderChat(); } catch (e) {}
         }
     }
 
@@ -696,6 +729,7 @@
     function updateSavebar() { $('#savebar').classList.toggle('hidden', !(S.tab === 'settings' && dirtyKeys().length)); }
     async function saveConf() {
         var keys = dirtyKeys(); if (!keys.length) return;
+        if (keys.indexOf('ai_status') >= 0) { S.draft.ai_status_at = stamp(); keys.push('ai_status_at'); }   // 내가 쓴 상태 메시지가 쿄헤이 것보다 나중
         var btn = $('#btn-save'); btn.disabled = true;
         var oldName = String(S.conf.user_name || '').trim(), newName = String(S.draft.user_name || '').trim();
         try {
@@ -801,7 +835,7 @@
         box.scrollTop = 0;
         if (!page) {
             box.innerHTML = '<button type="button" class="prow" data-page="profile">' + avatarHTML('mid') + '<span class="pn"><b>' + esc(aiName()) + '</b><small>' +
-                esc(S.conf.ai_status || S.conf.ai_full || '프로필 꾸미기') + '</small></span><span class="mc">' + ico('chev') + '</span></button>' +
+                esc(aiStatus() || '프로필 꾸미기') + '</small></span><span class="mc">' + ico('chev') + '</span></button>' +
                 MENU.map(function (g) {
                     return '<div class="menu-h">' + esc(g[0]) + '</div><div class="menu">' + g[1].map(function (k) {
                         return '<button type="button" data-page="' + k + '"><span class="mi">' + ico(k) + '</span><span class="ml">' + esc(PAGES[k][0]) + '</span><span class="mc">' + ico('chev') + '</span></button>';
@@ -823,7 +857,7 @@
             '<div class="box"><span class="box-t">프로필</span>' +
             field('ai_name', '이름 (화면·대화에 쓰는 이름)', { ph: '쿄헤이' }) +
             field('ai_full', '전체 이름 (프로필에 작게)', { ph: '사쿠라바 쿄헤이 · 桜庭 恭平' }) +
-            field('ai_status', '상태 메시지', { ph: '예) 오늘도 연습 끝 ⚾' }) +
+            field('ai_status', '상태 메시지', { ph: '예) 오늘도 연습 끝 ⚾', hint: (S.chat.status || {}).text && aiStatus() === S.chat.status.text ? '지금 보이는 건 ' + esc(aiName()) + '의 상태 「' + esc(S.chat.status.text) + '」 · 여기에 쓰고 저장하면 내 것으로 바뀌어요' : esc(aiName()) + '도 기분 따라 직접 바꿔요' }) +
             field('user_name', '나를 부르는 이름', { ph: '세이' }) +
             field('timezone', '시간대', { ph: 'Asia/Seoul', hint: '이 기기의 시간대와 같아야 해요' }) + '</div>';
         bindFields(box);
@@ -1548,7 +1582,10 @@
         var ta = $('#input');
         var sendBtn = $('#btn-send');
         var sendState = function () { sendBtn.classList.toggle('off', !ta.value.trim()); };
-        ta.addEventListener('input', function () { autoGrow(ta); sendState(); });
+        ta.addEventListener('input', function () {
+            autoGrow(ta); sendState(); S.lastType = Date.now();
+            if (S.timer && !ta.value.trim()) schedule();          // 쓰던 걸 다 지웠으면 다시 7초
+        });
         ta.addEventListener('focus', function () { $('#app').classList.add('typing'); setTimeout(toBottom, 300); });
         ta.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== ta) $('#app').classList.remove('typing'); }, 150); });
         ta.addEventListener('keydown', function (e) {
@@ -1623,7 +1660,7 @@
 
         // 돌아왔을 때 다시 읽기
         document.addEventListener('visibilitychange', function () {
-            if (document.visibilityState === 'hidden') return flushOnHide();
+            if (document.visibilityState === 'hidden') { revealAll(); return flushOnHide(); }
             if (S.loaded && !S.running) reloadChat(true).then(resume);
             clearNotices();
         });

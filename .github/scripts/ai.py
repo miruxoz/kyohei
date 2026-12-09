@@ -4,6 +4,7 @@
   python ai.py letter [--date D] [--force] --out p.json   # 오늘의 편지 (하루 한 통)
   python ai.py reply  --date D --out p.json        # 편지에 단 내 답장에 답글
   python ai.py memory --out p.json                 # 기억 지금 바로 다시 정리
+  python ai.py nudge  [--force] --out p.json       # 선톡 (예약 실행으로 한 시간에 한 번 깨어나서 보낼지 판단)
   python ai.py apply  p.json                       # 만든 결과를 최신 data/chat.json 에 덧붙임 (두 번 해도 같음)
 
 필요한 Secret: GEMINI_API_KEY (서브 키 GEMINI_API_KEY_2 ~ _4 는 있으면 한도 찰 때 차례로), VAULT_KEY
@@ -11,6 +12,7 @@
 공개 저장소의 Actions 기록은 누구나 볼 수 있으니 대화 내용은 절대 print 하지 않음.
 """
 import argparse
+import random
 import base64
 import json
 import os
@@ -383,6 +385,28 @@ TR_RULE = ('- 일본어로 된 말풍선을 보낼 때는 그 줄 맨 끝에 [[�
            '이 표시는 {user} 화면에 안 보이고 따로 저장돼. 괄호로 해석을 따로 쓰지 마.')
 
 
+STATUS_MARK = re.compile(r'\s*\[\[\s*상태\s*[:：]\s*([^\]]*?)\s*\]\]')
+SLEEP_MARK = re.compile(r'\s*\[\[\s*잠\s*\]\]')
+STATUS_RULE = ('- 네 기분이나 지금 하는 일이 바뀌었을 때만, 답 맨 마지막 줄에 [[상태: 새 상태 메시지]]를 붙여 (메신저 프로필 상태 메시지, 20자 이내). '
+               '이건 말풍선으로 안 보이고 프로필만 조용히 바뀌어. 바뀐 게 없으면 붙이지 마. 지금 상태 메시지: 「{status}」')
+SLEEP_RULE = '- {user}이(가) 이제 자러 간다고 하면(잘게, 잘자, 자러 갈게 같은 말) 답 맨 마지막 줄에 [[잠]]을 붙여. 이것도 화면에 안 보여.'
+
+
+def take_tags(text):
+    """[[상태: …]] [[잠]] 표시를 떼어 냄 → (남은 글, 새 상태 또는 None, 잠 여부)"""
+    st = [m.strip() for m in STATUS_MARK.findall(text) if m.strip()]
+    sleep = bool(SLEEP_MARK.search(text))
+    text = SLEEP_MARK.sub('', STATUS_MARK.sub('', text))
+    return text, (clip(st[-1].strip('「」"'), 40) if st else None), sleep
+
+
+def cur_status(store, cfg):
+    st = store.get('status') or {}
+    if st.get('text') and (not cfg.get('ai_status') or str(st.get('at') or '') > str(cfg.get('ai_status_at') or '')):
+        return st['text']
+    return cfg.get('ai_status') or '(없음)'
+
+
 def take_tr(text, trs):
     """일본어 말풍선의 해석을 떼어 trs 에 모으고, 그 자리에 ⁅번호⁆ 표시만 남김"""
     lines = text.split('\n')
@@ -496,18 +520,111 @@ def make_chat(store, cfg):
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
               f"{names(cfg, TR_RULE)}\n"
+              f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
+              f"{names(cfg, SLEEP_RULE)}\n"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     if imgs:
         prompt += fix_josa(f'\n- {u}이(가) 사진을 보냈어 (첨부). 사진을 직접 보고 그 내용에 맞게 반응해.')
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
                          think_level=think(cfg, 'chat'), images=imgs, wait=60)   # 메시지는 1분 넘게 붙잡고 있지 않음
+    text, status, sleep = take_tags(text)
     at = stamp()
     patch = {'chat': [dict({'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model}, **({'tr': tr} if tr else {}))
                       for b, tr in bubbles(cfg, text)],
              'answered_upto': max(r['at'] for r in pending)}
+    if status:
+        patch['status'] = {'text': status, 'at': at}
+    if sleep:
+        patch['sleep'] = at
     mem = make_memory(store, cfg, extra_chat=patch['chat'])
     if mem:
         patch['memory'] = mem
+    return patch
+
+
+# ---------------------------------------------------------------- 선톡 (예약 실행: 아침 6시 ~ 밤 12시, 한 시간에 한 번 깨어남)
+NUDGE_MAX = 3          # 하루 선톡 (이어지는 얘기 · 생각났어 · 일상)
+POKE_MAX = 3           # 하루 답장 재촉 (따로 셈)
+QUIET = (0, 6)         # 0시 ~ 6시는 안 보냄
+WAKE = 8               # '잘게' 하면 다음 날 아침 8시까지 아무것도 안 보냄
+GAP = timedelta(hours=2)
+
+
+def sleep_until(at):
+    t = datetime.fromisoformat(at)
+    wake = t.replace(hour=WAKE, minute=0, second=0, microsecond=0)
+    return wake if t.hour < WAKE else wake + timedelta(days=1)
+
+
+def make_nudge(store, cfg, force=False):
+    t = now()
+    rows = store['view']
+
+    def skip(why):
+        print(f'선톡 안 함 ({why})')         # 대화 내용은 안 찍음
+        return None
+    if not rows:
+        return skip('대화 없음')
+    if not force and QUIET[0] <= t.hour < QUIET[1]:
+        return skip('시간대')
+    last = rows[-1]
+    if last['from'] == 'me':
+        return skip('답장 기다리는 중')
+    if not force:
+        sa = store.get('sleep_at')
+        last_me = max((r['at'] for r in rows if r['from'] == 'me'), default='')
+        woke = last_me > stamp(datetime.fromisoformat(sa) + timedelta(minutes=20)) if sa else True
+        if sa and not woke and t < sleep_until(sa):
+            return skip('쉬는 중')
+        if datetime.fromisoformat(last['at']) > t - GAP:
+            return skip('아직 대화 중')
+    tail = []                                        # 내 마지막 말 뒤로 쿄헤이가 보낸 것들
+    for r in reversed(rows):
+        if r['from'] == 'me':
+            break
+        tail.insert(0, r)
+    if any(r.get('kind') == 'poke' for r in tail):
+        return skip('재촉은 한 번만')
+    asked = any(r.get('kind') == 'nudge' for r in tail) or any(re.search(r'[?？]', r.get('text') or '') for r in tail[-3:])
+    kind = 'poke' if asked else 'nudge'
+    day = t.strftime('%Y-%m-%d')
+    sent = len({r['at'] for r in store['chat'] if r.get('kind') == kind and r['at'][:10] == day})
+    if not force and sent >= (POKE_MAX if kind == 'poke' else NUDGE_MAX):
+        return skip('오늘 횟수 다 씀')
+    if not force:
+        first = kind == 'nudge' and not sent and t.hour < 10       # 아침 첫 선톡은 잘 보내게
+        if random.random() > (0.5 if kind == 'poke' else 0.7 if first else 0.25):
+            return skip('이번엔 넘어감')
+    u = C(cfg, 'user_name')
+    hours = max(1, int((t - datetime.fromisoformat(last['at'])).total_seconds() // 3600))
+    if kind == 'poke':
+        what = ("네가 마지막에 보낸 말에 {user}이(가) 아직 답이 없어. 살짝 서운하거나 궁금한 마음으로 답장을 조르는 짧은 메시지를 보내. "
+                "예) 응? 답장 줘 🥺 — 매번 같은 말 말고 지금 상황에 맞게.")
+    else:
+        what = ("셋 중 지금 상황에 가장 자연스러운 하나를 골라서 먼저 말을 걸어.\n"
+                "  1) 아까 나눈 대화에서 이어지는 얘기\n"
+                "  2) 뭔가를 보거나 하다가 {user} 생각이 났다는 얘기 (예: 뭐 해? ○○ 봤는데 {user} 생각났어~)\n"
+                "  3) 네 일상 — 지금 시각에 네가 하고 있을 법한 일, 설정에 나오는 주변 사람들 사이에서 방금 있었던 소소한 일\n"
+                "- 지금 시각에 어울리게 (아침이면 막 일어난 느낌 등). 최근 대화와 같은 말 되풀이하지 않기.")
+    prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. 마지막 대화 뒤로 {hours}시간쯤 지났어. "
+                       f"이번엔 네가 먼저 {u}에게 메시지를 보내.\n\n") +
+              f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
+              f"# 대화 (마지막이 가장 최근)\n{history(store, cfg)}\n\n"
+              f"# 이번에 보낼 것\n{names(cfg, what)}\n\n"
+              f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
+              f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
+              f"{names(cfg, TR_RULE)}\n"
+              f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
+              f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
+    text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
+                         think_level=think(cfg, 'chat'), wait=60)
+    text, status, _ = take_tags(text)
+    at = stamp()
+    patch = {'chat': [dict({'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model, 'kind': kind}, **({'tr': tr} if tr else {}))
+                      for b, tr in bubbles(cfg, text)]}
+    if status:
+        patch['status'] = {'text': status, 'at': at}
+    print('선톡 만듦 (' + ('재촉' if kind == 'poke' else '선톡') + ')')
     return patch
 
 
@@ -609,6 +726,11 @@ def apply(store, patch):
             store['chat'].append(r)
     if patch.get('answered_upto') and patch['answered_upto'] > (store.get('answered_upto') or ''):
         store['answered_upto'] = patch['answered_upto']
+    st = patch.get('status')
+    if st and str(st.get('at') or '') > str((store.get('status') or {}).get('at') or ''):
+        store['status'] = st
+    if patch.get('sleep') and patch['sleep'] > (store.get('sleep_at') or ''):
+        store['sleep_at'] = patch['sleep']
     lt = patch.get('letter')
     if lt and (lt['date'] not in store['letters'] or patch.get('force')):
         store['letters'][lt['date']] = lt
@@ -635,7 +757,7 @@ def apply(store, patch):
 def main():
     global TZ
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'apply'])
+    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'apply'])
     ap.add_argument('patch', nargs='?')
     ap.add_argument('--date', default='')
     ap.add_argument('--force', action='store_true')
@@ -665,6 +787,8 @@ def main():
         patch = make_chat(store, cfg)
     elif a.mode == 'letter':
         patch = make_letter(store, cfg, a.date or letter_day(), a.force)
+    elif a.mode == 'nudge':
+        patch = make_nudge(store, cfg, a.force)
     elif a.mode == 'reply':
         patch = make_reply(store, cfg, a.date or letter_day())
     else:

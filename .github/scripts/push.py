@@ -20,7 +20,7 @@ PUSH = 'data/push.json'
 
 def message(mode, patch, cfg, preview):
     name = C(cfg, 'ai_name')
-    if mode == 'chat':
+    if mode in ('chat', 'nudge'):
         rows = [r.get('text') or '' for r in patch.get('chat') or []]
         if not rows:
             return None
