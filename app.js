@@ -11,7 +11,7 @@
     var OOC_RE = /\*\s*OOC\s*[:：][\s\S]*?\*/gi;
     var PHOTO_RE = /^\(\s*사진\s*[:：]\s*([^()]+?)\s*\)$/;
     var DEFAULT_CONF = {
-        ai_name: '쿄헤이', ai_full: '사쿠라바 쿄헤이 · 桜庭 恭平', user_name: '세이', timezone: 'Asia/Seoul', provider: 'both',
+        ai_name: '쿄헤이', ai_full: '사쿠라바 쿄헤이 · 桜庭 恭平', user_name: '세이', timezone: 'Asia/Seoul', provider: 'both', ja: 'all',
         prompt: {}, models: { main: [], light: [] }, think: { chat: 'high', letter: 'high' }, temperature: 0.95,
         max_bubbles: 4, one_sentence: false, max_chat_replies_per_day: 60, max_letter_replies: 5,
         memory_every: 40, memory_chars: 600, history: 30, history_days: 3
@@ -20,7 +20,8 @@
 
     var S = {
         chat: EMPTY(), conf: {}, draft: {}, theme: { use: 'candy', dark: 'night', mine: [], emoji: [] }, push: null,
-        tab: 'chat', shown: 200, running: false, again: false, timer: null, saving: [], failed: {}, openTr: {}, letterBusy: {},
+        tab: 'chat', shown: 200, running: false, again: false, timer: null, saving: [], failed: {}, letterBusy: {},
+        lang: localStorage.getItem('sub_lang') === 'ja' ? 'ja' : 'ko',
         letterOpen: null, setPage: null, loaded: false, stamps: { packs: [] }, hide: {}, revealT: null, lastType: 0
     };
 
@@ -65,6 +66,10 @@
         archive: '<rect x="3.5" y="4.5" width="17" height="4.5" rx="1"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
         device: '<rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 18h2"/>',
         stamps: '<circle cx="12" cy="12" r="8.5"/><path d="M8.8 14.2c.8 1.2 1.9 1.8 3.2 1.8s2.4-.6 3.2-1.8"/><path d="M9.3 9.8v.6M14.7 9.8v.6"/>',
+        sub: '<path d="M4 6.5h9M8.5 4.5v2M6 6.5c.4 2.6 2.4 4.6 5 5.5M11 6.5c-.6 3-2.8 5.3-6 6.5"/><path d="M13 20l3.5-8 3.5 8M14.2 17.3h4.6"/>',
+        reload: '<path d="M19 12.5a7 7 0 1 1-2.1-5.6"/><path d="M19.5 4v4.5H15"/>',
+        heart: '<path d="M12 19.5s-7.5-4.6-7.5-10A4 4 0 0 1 12 7.3a4 4 0 0 1 7.5 2.2c0 5.4-7.5 10-7.5 10z"/>',
+        gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5l1.6 2.3 2.7-.7.6 2.7 2.6 1-1 2.6 1.6 2.3-2.3 1.6.1 2.8-2.8.3-1.3 2.5L12 20l-2.5 1.2-1.3-2.5-2.8-.3.1-2.8-2.3-1.6L4.8 11.4l-1-2.6 2.6-1 .6-2.7 2.7.7z"/>',
         book: '<path d="M4.5 5.5c2.6-.9 5.1-.6 7.5 1v13c-2.4-1.6-4.9-1.9-7.5-1z"/><path d="M19.5 5.5c-2.6-.9-5.1-.6-7.5 1v13c2.4-1.6 4.9-1.9 7.5-1z"/>'
     };
     function ico(name) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || '') + '</svg>'; }
@@ -629,6 +634,9 @@
             cls += ' with-pic';
             var cap = PHOTO_RE.exec(raw.trim())[1];
             inner = '<span class="pcard ' + (/풍경|노을|하늘|바다|창밖|거리|가로|야경|경기장/.test(cap) ? 'land' : '') + '"><span class="cam">📷</span><span class="cap">' + fmt(cap) + '</span></span>';
+        } else if (r.from === 'ai' && r.tr) {               // 일본어 말풍선: 가 = 해석만 / あ = 원문 + 구분선 + 해석
+            inner = S.lang === 'ja' ? '<span class="ja">' + fmt(shown) + '</span><span class="tr-sep"></span><span class="tr-ko">' + fmt(r.tr) + '</span>' : fmt(r.tr);
+            if (S.lang === 'ja') cls += ' dual';
         } else inner = fmt(shown);
         if (opts && opts.tail) cls += ' tail';
         return '<div class="' + cls + '" data-id="' + esc(r.id) + '">' + (r.fav ? '<span class="fav">♥</span>' : '') + inner + '</div>';
@@ -655,7 +663,7 @@
                 (r.from === 'ai' ? (head ? avatarHTML() : '<span class="av blank"></span>') : '') +
                 '<div class="col">' + (head ? '<div class="nm">' + esc(opts.aiLabel || aiName()) + '</div>' : '') +
                 '<div class="line">' + bubbleHTML(r, { tail: head || (r.from === 'me' && (!prev || prev.from !== 'me')) }) + meta + retry + '</div>' +
-                (r.tr && S.openTr[r.id] ? '<div class="tr">' + esc(r.tr) + '</div>' : '') + '</div></div>');
+                '</div></div>');
         });
         return out.join('');
     }
@@ -839,6 +847,31 @@
         } catch (e) { if (!quiet) toast(errText(e), 3000); }
     }
 
+    // ---------------------------------------------------------------- 채팅방 메뉴 (☰ → 오른쪽에서 밀려 들어옴, 라인처럼)
+    function renderChatMenu() {
+        var m = $('#cmenu');
+        m.innerHTML = '<header class="bar center"><button type="button" class="ibtn back" data-cm="back" aria-label="뒤로">' + ico('back') + '</button>' +
+            '<h1 class="title">' + esc(aiName()) + '</h1><span class="ibtn back hidden"></span></header>' +
+            '<div class="cm-top">' +
+            '<button type="button" data-cm="sub"><span class="cm-i sub-' + S.lang + '">' + (S.lang === 'ko' ? '가' : 'あ') + '</span><span>자막 ' + (S.lang === 'ko' ? '한국어' : '일본어') + '</span></button>' +
+            '<button type="button" data-cm="reload"><span class="cm-i">' + ico('reload') + '</span><span>새로 고침</span></button>' +
+            '<button type="button" data-cm="notify"><span class="cm-i">' + ico('notify') + '</span><span>알림 설정</span></button></div>' +
+            '<div class="menu cm-list">' +
+            [['favs', 'heart', '하트 모아 보기'], ['archive', 'archive', '지난 대화'], ['settings', 'gear', '설정']].map(function (x) {
+                return '<button type="button" data-cm="' + x[0] + '"><span class="mi">' + ico(x[1]) + '</span><span class="ml">' + x[2] + '</span><span class="mc">' + ico('chev') + '</span></button>';
+            }).join('') + '</div>';
+    }
+    function openChatMenu() {
+        openStampPanel(false); $('#input').blur();
+        renderChatMenu();
+        var m = $('#cmenu'); m.classList.remove('hidden', 'out'); play(m, 'push-in');
+    }
+    function closeChatMenu(now) {
+        var m = $('#cmenu'); if (m.classList.contains('hidden')) return;
+        if (now || matchMedia('(prefers-reduced-motion: reduce)').matches) { m.classList.add('hidden'); return; }
+        m.classList.add('out'); setTimeout(function () { m.classList.add('hidden'); m.classList.remove('out'); }, 230);
+    }
+
     // ---------------------------------------------------------------- 말풍선 메뉴 (하트 · 수정 · 복사 · 삭제)
     function findRow(id) { return (S.chat.chat || []).filter(function (r) { return r.id === id; })[0]; }
     function patchRow(id, fn, msg) {
@@ -855,11 +888,8 @@
                 var t = await editBox('말풍선 고치기', r.text || ''); if (t == null) return;
                 patchRow(r.id, function (x) { x.text = t; }, '수정');
             } },
-            r.tr ? { label: S.openTr[r.id] ? 'あ 해석 접기' : 'あ 해석 보기', fn: function () {
-                if (S.openTr[r.id]) delete S.openTr[r.id]; else S.openTr[r.id] = 1;
-                renderChat(); if (S.tab === 'letter') renderLetters();
-            } } : null,
-            r.stamp ? null : { label: '⎘ 복사', fn: function () { copy(r.from === 'me' ? stripOOC(r.text) || r.text : r.text); } },
+            r.stamp ? null : { label: '⎘ 복사', fn: function () { copy(r.from === 'me' ? stripOOC(r.text) || r.text : r.tr && S.lang === 'ko' ? r.tr : r.text); } },
+            r.tr && !r.stamp ? { label: S.lang === 'ko' ? 'あ 원문 복사' : '가 해석 복사', fn: function () { copy(S.lang === 'ko' ? r.text : r.tr); } } : null,
             { label: '✕ 삭제', fn: async function () {
                 if (!(await confirmBox('이 말풍선을 지울까요?', '삭제'))) return;
                 S.chat.chat = S.chat.chat.filter(function (x) { return x.id !== r.id; }); renderChat();
@@ -895,7 +925,7 @@
         if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(function () { el.classList.remove('flash'); }, 3000); }
     }
     function hitHTML(r, q) {
-        var t = r.from === 'me' ? stripOOC(r.text) : String(r.text || '');
+        var t = r.from === 'me' ? stripOOC(r.text) : r.tr && S.lang === 'ko' ? r.tr : String(r.text || '');
         var h = esc(t || (r.stamp ? '(스탬프: ' + r.stamp.mean + ')' : r.img ? '(사진)' : '(OOC)'));
         if (q) h = h.split(esc(q)).join('<mark>' + esc(q) + '</mark>');
         return '<button type="button" class="hit" data-jump="' + esc(r.id) + '"><small>' + (r.from === 'ai' ? esc(aiName()) : '나') + ' · ' +
@@ -908,7 +938,7 @@
         inp.oninput = function () {
             var q = inp.value.trim();
             if (!q) { list.innerHTML = '<div class="empty">글자를 넣어 찾아보세요</div>'; return; }
-            var hits = S.chat.chat.filter(function (r) { return (r.from === 'me' ? stripOOC(r.text) : String(r.text || '')).toLowerCase().indexOf(q.toLowerCase()) >= 0; }).reverse();
+            var hits = S.chat.chat.filter(function (r) { return (r.from === 'me' ? stripOOC(r.text) : String(r.text || '') + ' ' + (r.tr || '')).toLowerCase().indexOf(q.toLowerCase()) >= 0; }).reverse();
             list.innerHTML = hits.length ? hits.slice(0, 200).map(function (r) { return hitHTML(r, q); }).join('') : '<div class="empty">찾는 말이 없어요</div>';
         };
         setTimeout(function () { inp.focus(); }, 60);
@@ -1214,7 +1244,12 @@
                 ['mix', '알아서 섞기 — 같이 있으면 옆에서, 떨어져 있으면 메신저로'],
                 ['together', '같이 있음 — 늘 옆에서 말하듯이'],
                 ['messenger', '메신저 — 떨어져서 연락하는 사이']],
-                hint: '알아서 섞기는 대화 흐름(나 집 왔어, 학교야 같은 말)을 보고 쿄헤이가 정해요.' }) + '</div>' +
+                hint: '알아서 섞기는 대화 흐름(나 집 왔어, 학교야 같은 말)을 보고 쿄헤이가 정해요.' }) +
+            field('ja', '일본어는 얼마나 쓸까요?', { type: 'select', def: 'all', options: [
+                ['all', '전부 일본어 — 말풍선마다 한국어 해석을 따로 받아요'],
+                ['half', '반반 — 짧은 말·리액션은 일본어, 긴 얘기는 한국어'],
+                ['some', '감정 표현만 — 부끄러운 말만 일본어']],
+                hint: '채팅방 ☰ → 자막 전환으로 「가」(해석만) / 「あ」(원문 + 해석)를 바꿔 볼 수 있어요.' }) + '</div>' +
             '<div class="box"><span class="box-t">연결</span>' +
             field('provider', '어디로 AI를 부를까요?', { type: 'select', def: 'both', options: [['vertex', 'Vertex AI (익스프레스 모드 키)'], ['aistudio', 'Google AI Studio (Gemini API 키)'], ['both', '둘 다 — Vertex 먼저, 막히면 AI Studio']],
                 hint: 'Vertex 키는 Secret <code>VERTEX_API_KEY</code>, AI Studio 키는 <code>GEMINI_API_KEY</code>에 넣어요. 키는 사이트에 절대 저장되지 않아요.' }) + '</div>' +
@@ -1979,8 +2014,17 @@
         longPress(log, '.bub:not(.typing)', bubbleMenu);
         $('#viewer').onclick = function () { this.classList.add('hidden'); };
         $('#btn-search').onclick = openSearch;
-        $('#btn-favs').onclick = openFavs;
-        $('#btn-reload').onclick = function () { reloadChat(); toast('새로 읽었어요'); };
+        $('#btn-menu').onclick = openChatMenu;
+        $('#cmenu').onclick = function (e) {
+            var b = e.target.closest('[data-cm]'); if (!b) return;
+            var k = b.dataset.cm;
+            if (k === 'back') return closeChatMenu();
+            if (k === 'sub') { S.lang = S.lang === 'ko' ? 'ja' : 'ko'; localStorage.setItem('sub_lang', S.lang); renderChatMenu(); renderChat(); toast(S.lang === 'ko' ? '자막: 한국어' : '자막: 일본어 원문 + 해석'); return; }
+            closeChatMenu(true);
+            if (k === 'reload') { reloadChat(); toast('새로 읽었어요'); }
+            else if (k === 'favs') openFavs();
+            else { S.setPage = k === 'settings' ? null : k; stampOpen = null; go('settings'); renderSettings(); }
+        };
         $('#who').onclick = function () { S.setPage = 'profile'; go('settings'); };
 
         // 편지

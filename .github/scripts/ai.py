@@ -118,7 +118,7 @@ def clip(s, n):
 
 # ---------------------------------------------------------------- 설정 (data/config.json — 설정 화면에서 고침)
 DEFAULTS = {
-    'ai_name': 'AI', 'user_name': '나', 'timezone': 'Asia/Seoul', 'scene': 'mix',
+    'ai_name': 'AI', 'user_name': '나', 'timezone': 'Asia/Seoul', 'scene': 'mix', 'ja': 'all',
     'prompt': {},
     'models': {'main': [], 'light': []},
     'think': {'chat': 'high', 'letter': 'high'},
@@ -471,6 +471,21 @@ def cur_status(store, cfg):
     return cfg.get('ai_status') or '(없음)'
 
 
+JA_RULES = {      # 설정 → AI → 일본어 비율
+    'all': ('- 말풍선은 전부 일본어로 써. 그리고 말풍선마다 그 줄 맨 끝에 [[해석: 한국어 해석]]을 붙여. '
+            '이 표시는 따로 저장돼서 {user}에게 한국어 자막으로 보여. 괄호로 해석을 따로 쓰지 마.\n'
+            '- 해석은 {user}가 읽는 {ai}의 한국어 대사야. 위의 한국어 말투 규칙(반말, 자연스러운 구어체, 호칭, 금지 표현)을 해석에도 똑같이 지켜. '
+            '君은 "너"로 옮기지 말고 {user} 이름으로 옮겨.'),
+    'half': ('- 짧은 말·리액션·애정 표현은 일본어로, 길게 설명하는 얘기는 한국어로 써.\n' + TR_RULE +
+             '\n- 해석은 위의 한국어 말투 규칙(반말, 호칭, 금지 표현)을 똑같이 지켜.'),
+    'some': TR_RULE,
+}
+
+
+def tr_rule(cfg):
+    return names(cfg, JA_RULES.get(C(cfg, 'ja'), JA_RULES['all']))
+
+
 def take_tr(text, trs):
     """일본어 말풍선의 해석을 떼어 trs 에 모으고, 그 자리에 ⁅번호⁆ 표시만 남김"""
     lines = text.split('\n')
@@ -585,7 +600,7 @@ def make_chat(store, cfg):
               f"# 대화 (마지막이 방금 온 메시지)\n{history(store, cfg)}\n\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
-              f"{names(cfg, TR_RULE)}\n"
+              f"{tr_rule(cfg)}\n"
               f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
               f"{names(cfg, SLEEP_RULE)}\n"
               f"{stamp_rule(cfg, stamps)}"
@@ -681,7 +696,7 @@ def make_nudge(store, cfg, force=False):
               f"# 이번에 보낼 것\n{names(cfg, what)}\n\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
-              f"{names(cfg, TR_RULE)}\n"
+              f"{tr_rule(cfg)}\n"
               f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
               f"{stamp_rule(cfg, stamps)}"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
