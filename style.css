@@ -65,7 +65,7 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 .bar .ibtn.back.hidden { display: grid !important; visibility: hidden; }     /* 자리는 남겨서 제목이 가운데에 */
 .who { flex: 1; display: flex; flex-direction: column; justify-content: center; text-align: left; min-width: 0; padding: 2px 0; }
 .who b { font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.01em; }
-.who small { color: var(--sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who small { color: var(--sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: -4px; }   /* 카오모지 때문에 이름 줄이 높아져서 상태 메시지를 살짝 위로 */
 .bar-btns { display: flex; gap: 0; }
 .ibtn { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--text); }
 .ibtn:active { background: rgba(0,0,0,.06); }
@@ -475,7 +475,7 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .sp-grid img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 #tab-chat { position: relative; }
 #stamp-preview {
-  position: absolute; right: 14px; bottom: calc(268px + 64px + var(--safe-b)); z-index: 5; width: 168px; height: 168px; padding: 10px;
+  position: absolute; right: 14px; bottom: 120px; z-index: 5; width: 168px; height: 168px; padding: 10px;
   border-radius: 20px; background: color-mix(in srgb, var(--sheet) 88%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   box-shadow: 0 6px 24px rgba(0,0,0,.14); cursor: pointer;
 }

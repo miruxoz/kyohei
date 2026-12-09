@@ -407,13 +407,25 @@
     // ---------------------------------------------------------------- 스탬프 판 (입력 칸 옆 버튼 → 키보드 자리에)
     var stampSel = null;
     function stampTab() { var t = localStorage.getItem('stamp_tab'), ps = stampPacks('me'); return ps.filter(function (p) { return p.id === t; })[0] || ps[0]; }
-    function openStampPanel(on) {
+    // 미리 보기는 입력 칸 바로 위에 (스탬프 판이 열려 있든 키보드가 올라와 있든)
+    function placePreview() {
+        var pv = $('#stamp-preview'), c = $('#composer');
+        if (!pv || pv.classList.contains('hidden')) return;
+        pv.style.bottom = (c.offsetParent.clientHeight - c.offsetTop + 8) + 'px';
+    }
+    function updateSend() { $('#btn-send').classList.toggle('off', !$('#input').value.trim() && !stampSel); }
+    function clearStampSel() {
+        stampSel = null; $('#stamp-preview').classList.add('hidden'); updateSend();
+        $$('#stamp-panel [data-st].on').forEach(function (b) { b.classList.remove('on'); });
+    }
+    // keep: 입력 칸을 눌러 글을 쓰러 갈 땐 고른 스탬프(미리 보기)는 그대로 → 보내기로 스탬프 + 글 같이
+    function openStampPanel(on, keep) {
         var panel = $('#stamp-panel');
         on = on == null ? panel.classList.contains('hidden') : on;
         panel.classList.toggle('hidden', !on);
         $('#btn-stamp').classList.toggle('on', on);
         $('#app').classList.toggle('stamping', on);
-        if (!on) { stampSel = null; $('#stamp-preview').classList.add('hidden'); return; }
+        if (!on) { if (!keep) clearStampSel(); requestAnimationFrame(placePreview); return; }
         $('#input').blur(); renderStampPanel(); toBottom();
     }
     function renderStampPanel() {
@@ -433,13 +445,12 @@
         stampSel = it;
         var pv = $('#stamp-preview');
         pv.innerHTML = stampImg(it, 'pv') + '<button type="button" class="pv-x" aria-label="닫기">✕</button>';
-        pv.classList.remove('hidden'); play(pv, 'pop-in'); loadStamps(pv);
+        pv.classList.remove('hidden'); placePreview(); play(pv, 'pop-in'); loadStamps(pv); updateSend();
         $$('#stamp-panel [data-st]').forEach(function (b) { b.classList.toggle('on', b.dataset.st === id); });
     }
     function sendStamp() {
         var it = stampSel; if (!it) return;
-        stampSel = null; $('#stamp-preview').classList.add('hidden');
-        $$('#stamp-panel [data-st].on').forEach(function (b) { b.classList.remove('on'); });
+        clearStampSel();
         send('', null, { path: it.path, mime: it.mime, mean: it.mean }).catch(function () {});
     }
 
@@ -1874,6 +1885,7 @@
             root.setProperty('--app-h', vv.height + 'px');
             root.setProperty('--app-top', vv.offsetTop + 'px');
             if (S.tab === 'chat' && document.activeElement === $('#input')) toBottom();
+            placePreview();
         };
         vv.addEventListener('resize', f); vv.addEventListener('scroll', f); f();
     }
@@ -1899,19 +1911,21 @@
         // 채팅
         var ta = $('#input');
         var sendBtn = $('#btn-send');
-        var sendState = function () { sendBtn.classList.toggle('off', !ta.value.trim()); };
+        var sendState = updateSend;
         ta.addEventListener('input', function () {
-            autoGrow(ta); sendState(); S.lastType = Date.now();
+            autoGrow(ta); sendState(); placePreview(); S.lastType = Date.now();
             if (S.timer && !ta.value.trim()) schedule();          // 쓰던 걸 다 지웠으면 다시 7초
         });
-        ta.addEventListener('focus', function () { openStampPanel(false); $('#app').classList.add('typing'); setTimeout(toBottom, 300); });
+        ta.addEventListener('focus', function () { openStampPanel(false, true); $('#app').classList.add('typing'); setTimeout(toBottom, 300); });
         ta.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== ta) $('#app').classList.remove('typing'); }, 150); });
         ta.addEventListener('keydown', function (e) {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !isTouch()) { e.preventDefault(); $('#composer').requestSubmit(); }
         });
         $('#composer').onsubmit = function (e) {
             e.preventDefault();
-            var v = ta.value.replace(/\s+$/, ''); if (!v.trim()) return;
+            var v = ta.value.replace(/\s+$/, ''), st = !!stampSel; if (!v.trim() && !st) return;
+            if (st) sendStamp();                                    // 카톡처럼: 고른 스탬프 먼저, 그다음 글
+            if (!v.trim()) return;
             ta.value = ''; autoGrow(ta); sendState();
             if (isTouch()) ta.focus();
             send(v).catch(function () {});
@@ -1922,11 +1936,11 @@
         $('#btn-stamp').onclick = function () { openStampPanel(); };
         $('#stamp-panel').onclick = function (e) {
             var t = e.target.closest('[data-sptab]');
-            if (t) { localStorage.setItem('stamp_tab', t.dataset.sptab); stampSel = null; $('#stamp-preview').classList.add('hidden'); renderStampPanel(); $('#stamp-panel .sp-grid').scrollTop = 0; return; }
+            if (t) { localStorage.setItem('stamp_tab', t.dataset.sptab); clearStampSel(); renderStampPanel(); $('#stamp-panel .sp-grid').scrollTop = 0; return; }
             var b = e.target.closest('[data-st]'); if (b) pickStamp(b.dataset.st);
         };
         $('#stamp-preview').onclick = function (e) {
-            if (e.target.closest('.pv-x')) { stampSel = null; $('#stamp-preview').classList.add('hidden'); renderStampPanel(); return; }
+            if (e.target.closest('.pv-x')) { clearStampSel(); return; }
             sendStamp();
         };
         $('#file-photo').onchange = async function (e) {
