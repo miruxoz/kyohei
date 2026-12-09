@@ -979,8 +979,9 @@
         sheet(r.stamp ? '스탬프 · ' + r.stamp.mean : stripOOC(r.text) || (r.img ? '사진' : 'OOC'), [
             { label: r.fav ? '♡ 하트 빼기' : '♥ 하트', fn: function () { patchRow(r.id, function (x) { if (x.fav) delete x.fav; else x.fav = true; }, '하트'); } },
             r.stamp ? null : { label: '✎ 수정', fn: async function () {
-                var t = await editBox('말풍선 고치기', r.text || ''); if (t == null) return;
-                patchRow(r.id, function (x) { x.text = t; }, '수정');
+                var ko = r.tr && S.lang === 'ko';           // 자막이 한국어일 땐 보이는 한국어(해석)를 고침
+                var t = await editBox(ko ? '해석 고치기' : '말풍선 고치기', (ko ? r.tr : r.text) || ''); if (t == null) return;
+                patchRow(r.id, function (x) { if (ko) x.tr = t; else x.text = t; }, '수정');
             } },
             r.stamp ? null : { label: '⎘ 복사', fn: function () { copy(r.from === 'me' ? stripOOC(r.text) || r.text : r.tr && S.lang === 'ko' ? trOf(r) : r.text); } },
             r.tr && !r.stamp ? { label: S.lang === 'ko' ? 'あ 원문 복사' : '가 해석 복사', fn: function () { copy(S.lang === 'ko' ? r.text : trOf(r)); } } : null,
