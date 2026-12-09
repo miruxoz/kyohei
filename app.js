@@ -229,10 +229,20 @@
     function stampImg(it, cls) {
         return '<img class="' + (cls || '') + '" alt="' + esc(it.mean || '스탬프') + '" data-stamp="' + esc(it.path) + '" data-mime="' + esc(it.mime || '') + '" draggable="false">';
     }
+    // 채팅 속 스탬프: 정사각형은 136, 세로로 길면 세로를, 가로로 길면 가로를 190까지 (라인처럼 그림 모양대로)
+    var stampRatio = {};
+    function fitStamp(img, r) {
+        var w = 136, h = 136;
+        if (r >= 1) { h = Math.min(190, 136 * r); w = h / r; } else { w = Math.min(190, 136 / r); h = w * r; }
+        img.style.width = Math.round(w) + 'px'; img.style.height = Math.round(h) + 'px';
+    }
     function loadStamps(root) {
         $$('img[data-stamp]', root).forEach(function (img) {
+            var p = img.dataset.stamp, chat = img.classList.contains('stamp-img');
+            if (chat && stampRatio[p]) fitStamp(img, stampRatio[p]);
             if (img.getAttribute('src')) return;
-            stampURL(img.dataset.stamp, img.dataset.mime).then(function (u) { if (u) img.src = u; });
+            if (chat) img.onload = function () { if (img.naturalWidth) { stampRatio[p] = img.naturalHeight / img.naturalWidth; fitStamp(img, stampRatio[p]); } };
+            stampURL(p, img.dataset.mime).then(function (u) { if (u) img.src = u; });
         });
     }
     function saveStamps(mutate, msg) {
