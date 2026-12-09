@@ -90,8 +90,14 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
   box-shadow: 0 8px 28px rgba(0,0,0,.14), inset 0 0 0 1px rgba(255,255,255,.55);
 }
 [data-dark="1"] #tabs { box-shadow: 0 8px 28px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.12); }
-#tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 999px; color: var(--text); opacity: .72; transition: background .15s; }
-#tabs button.on { opacity: 1; background: color-mix(in srgb, var(--text) 9%, transparent); }
+#tabs button { position: relative; z-index: 1; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 999px; color: var(--text); opacity: .72; transition: opacity .2s; }
+#tabs button.on { opacity: 1; }
+/* 고른 탭 뒤의 진한 알약: 옆으로 미끄러지듯 */
+#tabs .ind {
+  position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  transform: translateX(calc(100% * var(--ti, 0))); transition: transform .4s cubic-bezier(.34, 1.3, .5, 1);
+}
 #tabs .icon { height: 28px; display: grid; place-items: center; }
 #tabs .ico { height: 24px; width: auto; display: block; }
 #tabs .ico.img { height: 28px; }
@@ -104,7 +110,7 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 #app.typing #tabs { display: none; }
 
 /* ---------------------------------------------------------------- 채팅 */
-.log { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 12px 14px; overscroll-behavior: contain; }
+.log { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 12px 14px; overscroll-behavior: contain; container-type: inline-size; }
 .more { display: block; margin: 0 auto 12px; font-size: 12px; color: var(--sub); padding: 6px 14px; }
 .day {
   display: table; margin: 16px auto 12px; padding: 3px 12px; font-size: 12px; font-weight: 500;
@@ -133,7 +139,9 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
   position: relative; padding: 8px 12px; min-width: 2.4em; line-height: 1.45;
   white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
   border: 1px solid transparent; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  max-width: 70vw; max-width: 72cqw;          /* 카톡처럼 화면의 약 70%까지만 (옆에 시간 자리) */
 }
+.bub.with-pic { max-width: none; }
 .row.me .bub { background: var(--me); color: var(--meText); border-color: var(--meLine); }
 .row.ai .bub { background: var(--ai); color: var(--aiText); border-color: var(--aiLine); }
 .bub a { word-break: break-all; }
@@ -419,3 +427,21 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .setup ol { padding-left: 20px; margin: 8px 0 14px; line-height: 1.7; font-size: 14px; }
 .setup .step { font-size: 13px; text-align: center; color: var(--sheetSub); margin-bottom: 16px; }
 .spr { vertical-align: middle; }
+
+/* ---------------------------------------------------------------- 부드러운 움직임 */
+@keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } }
+@keyframes pushIn { from { opacity: .3; transform: translateX(34%); } }
+@keyframes popIn { from { opacity: .3; transform: translateX(-22%); } }
+@keyframes upIn { from { transform: translate(-50%, 100%); } }
+@keyframes downOut { to { transform: translate(-50%, 100%); } }
+@keyframes bubPop { from { opacity: 0; transform: translateY(10px) scale(.95); } }
+.fade-in { animation: fadeIn .22s ease-out; }
+.push-in { animation: pushIn .32s cubic-bezier(.2, .8, .2, 1); }
+.pop-in { animation: popIn .32s cubic-bezier(.2, .8, .2, 1); }
+.overlay.up-in { animation: upIn .32s cubic-bezier(.2, .8, .2, 1); }
+.overlay.down { animation: downOut .22s ease-in forwards; }
+.row.pop { animation: bubPop .3s cubic-bezier(.2, .9, .3, 1.15); transform-origin: 0 100%; }
+.row.me.pop { transform-origin: 100% 100%; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

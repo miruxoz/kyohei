@@ -253,6 +253,27 @@
         return bubbleVars(w, h, Math.floor(w / 2), Math.floor(h / 2), x.s, x.pad);
     }
 
+    // 그림 맨 위 띠(가운데 부분)의 평균 색
+    function topColor(url) {
+        return new Promise(function (res) {
+            var im = new Image();
+            im.onload = function () {
+                try {
+                    var w = im.naturalWidth, h = im.naturalHeight, c = document.createElement('canvas');
+                    c.width = 40; c.height = 4;
+                    var ctx = c.getContext('2d');
+                    ctx.drawImage(im, w * 0.1, 0, w * 0.8, Math.max(1, h * 0.02), 0, 0, 40, 4);
+                    var d = ctx.getImageData(0, 0, 40, 4).data, r = 0, g = 0, b = 0, n = 0;
+                    for (var i = 0; i < d.length; i += 4) { if (d[i + 3] < 128) continue; r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+                    if (!n) return res(null);
+                    res('#' + [r, g, b].map(function (v) { return Math.round(v / n).toString(16).padStart(2, '0'); }).join(''));
+                } catch (e) { res(null); }
+            };
+            im.onerror = function () { res(null); };
+            im.src = url;
+        });
+    }
+
     var applySeq = 0;
     function apply(t, resolveImage) {
         t = clean(t);
@@ -266,12 +287,15 @@
         root.dataset.bgfit = t.bgImg ? t.bgImg.fit : '';
         root.dataset.dark = t.dark ? '1' : '';
         root.style.colorScheme = t.dark ? 'dark' : 'light';
+        // 맨 위 시계 줄 색: 배경 색 → 배경 그림이 있으면 그림 맨 위쪽 색
         var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', t.c.bar);
+        if (meta) meta.setAttribute('content', t.c.bg);
         document.querySelectorAll('[data-deco]').forEach(function (el) { el.textContent = t.deco; });
         if (t.bgImg && resolveImage) {
             resolveImage(t.bgImg.path, t.bgImg.mime).then(function (u) {
-                if (u && seq === applySeq) st.setProperty('--bg-img', 'url("' + u + '")');
+                if (!u || seq !== applySeq) return;
+                st.setProperty('--bg-img', 'url("' + u + '")');
+                return topColor(u).then(function (col) { if (col && meta && seq === applySeq) meta.setAttribute('content', col); });
             }).catch(function () {});
         }
         // 카톡 테마 말풍선 그림

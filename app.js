@@ -67,6 +67,15 @@
     };
     function ico(name) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || '') + '</svg>'; }
 
+    // ---------------------------------------------------------------- 부드러운 움직임 (아이폰 '동작 줄이기'면 CSS 가 꺼 줌)
+    function play(el, cls) {
+        if (!el) return;
+        ['fade-in', 'push-in', 'pop-in', 'up-in'].forEach(function (c) { el.classList.remove(c); });
+        void el.offsetWidth;                       // 같은 움직임도 다시 시작되게
+        el.classList.add(cls);
+        el.addEventListener('animationend', function done() { el.classList.remove(cls); el.removeEventListener('animationend', done); });
+    }
+
     // ---------------------------------------------------------------- 토스트 · 확인 창 · 시트
     var toastT;
     function toast(msg, ms) {
@@ -339,6 +348,11 @@
         html += rowsHTML(rows.slice(start));
         if (S.running) html += '<div class="row ai gap">' + avatarHTML() + '<div class="col"><div class="line"><div class="bub tail"><span class="typing-dots"><i></i><i></i><i></i></span></div></div></div></div>';
         log.innerHTML = html;
+        $$('[data-row]', log).forEach(function (el) {         // 처음 그릴 땐 그냥, 그 뒤에 새로 생긴 말풍선만 톡
+            var id = el.dataset.row;
+            if (S.seen && !S.seen[id]) el.classList.add('pop');
+        });
+        if (rows.length) { S.seen = S.seen || {}; rows.forEach(function (r) { S.seen[r.id] = 1; }); }
         loadPics(log);
         if (wasBottom) toBottom(); else log.scrollTop = log.scrollHeight - fromBottom;
         renderTop();
@@ -502,11 +516,16 @@
         o.innerHTML = '<header class="bar center"><button type="button" class="ibtn back" data-close aria-label="뒤로">' + ico('back') + '</button><h1 class="title">' +
             esc(title) + '</h1><span class="ibtn ghost"></span></header>' +
             (search ? '<div class="ov-search"><input type="search" placeholder="찾을 글자" enterkeyhint="search"></div>' : '') + '<div class="list">' + bodyHTML + '</div>';
-        o.classList.remove('hidden');
-        $('[data-close]', o).onclick = closeOverlay;
+        o.classList.remove('hidden', 'down'); play(o, 'up-in');
+        $('[data-close]', o).onclick = function () { closeOverlay(true); };
         return o;
     }
-    function closeOverlay() { var o = $('#overlay'); o.classList.add('hidden'); o.innerHTML = ''; }
+    function closeOverlay(slide) {
+        var o = $('#overlay');
+        if (!slide || matchMedia('(prefers-reduced-motion: reduce)').matches) { o.classList.add('hidden'); o.innerHTML = ''; return; }
+        o.classList.add('down');
+        setTimeout(function () { o.classList.add('hidden'); o.classList.remove('down'); o.innerHTML = ''; }, 220);
+    }
     function jumpTo(id) {
         closeOverlay(); go('chat');
         var rows = S.chat.chat, idx = rows.findIndex(function (r) { return r.id === id; });
@@ -542,8 +561,12 @@
     }
 
     // ---------------------------------------------------------------- 탭
+    var TABS = ['chat', 'letter', 'settings'];
     function go(tab) {
+        var changed = S.tab !== tab;
         S.tab = tab;
+        $('#tabs').style.setProperty('--ti', TABS.indexOf(tab));
+        if (changed) play($('#tab-' + tab), 'fade-in');
         ['chat', 'letter', 'settings'].forEach(function (t) {
             $('#tab-' + t).classList.toggle('hidden', t !== tab);
             $('#tabs [data-tab="' + t + '"]').classList.toggle('on', t === tab);
@@ -557,8 +580,11 @@
 
     // ---------------------------------------------------------------- 편지
     function letterList() { return Object.keys(S.chat.letters || {}).sort().reverse(); }
+    var lastLetter = null;
     function renderLetters() {
         var box = $('#letters'), view = $('#letter-view');
+        if (S.letterOpen !== lastLetter) play(S.letterOpen ? view : box, S.letterOpen ? 'push-in' : 'pop-in');
+        lastLetter = S.letterOpen;
         if (S.letterOpen) { box.classList.add('hidden'); view.classList.remove('hidden'); $('#letter-back').classList.remove('hidden'); renderLetter(); return; }
         box.classList.remove('hidden'); view.classList.add('hidden'); $('#letter-back').classList.add('hidden');
         $('#letter-title').textContent = '편지함';
@@ -765,8 +791,11 @@
         });
     }
 
+    var lastSetPage = null;
     function renderSettings() {
         var box = $('#settings'), page = S.setPage;
+        if (page !== lastSetPage) play(box, page && !lastSetPage ? 'push-in' : !page && lastSetPage ? 'pop-in' : 'fade-in');
+        lastSetPage = page;
         $('#set-back').classList.toggle('hidden', !page);
         $('#set-title').textContent = page ? PAGES[page][0] : '설정';
         box.scrollTop = 0;
