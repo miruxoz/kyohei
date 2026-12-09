@@ -235,7 +235,7 @@ def explain(raw):
     return re.sub(r'AIza[\w-]{20,}', '***', ' '.join(x for x in out if x))
 
 
-def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_level='high', images=None):
+def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_level='high', images=None, wait=150):
     """위 모델부터 써 봄. 한도(429)면 바로 다음 키, 모델 이름이 틀렸거나(404) 막히면 다음 모델. 전체 BUDGET 초 넘으면 끝"""
     if os.environ.get('AI_MOCK'):       # 테스트용: 실제 호출 없이
         return os.environ['AI_MOCK'], 'mock'
@@ -251,7 +251,7 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
 
     def note(line):
         errors.append(line)
-        print('[실패] ' + line)
+        print('[실패] ' + line, flush=True)
 
     for model in model_list:
         skip = False
@@ -270,13 +270,13 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                 left = deadline - time.time()
                 if left < 15:
                     sys.exit('AI 호출 실패 (시간 초과로 그만둠)\n' + '\n'.join(errors))
+                t0 = time.time()
                 req = urllib.request.Request(
                     URLS[prov].format(model),
                     data=json.dumps(body).encode(), method='POST',
                     headers={'Content-Type': 'application/json', 'x-goog-api-key': key})
                 try:
-                    t0 = time.time()
-                    with urllib.request.urlopen(req, timeout=min(150, left)) as r:
+                    with urllib.request.urlopen(req, timeout=min(wait, left)) as r:
                         data = json.load(r)
                     u = data.get('usageMetadata') or {}       # 숫자만 (내용 없음)
                     print(f'[시간] {model} · {name}: {time.time() - t0:.0f}초 · 생각 {think_level}→{(body["generationConfig"].get("thinkingConfig") or {}).get("thinkingLevel", "없음")} · '
@@ -291,7 +291,7 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                     break
                 except urllib.error.HTTPError as e:
                     msg = explain(e.read().decode(errors='replace'))
-                    note(f'{model} · {name}: HTTP {e.code} {msg}')
+                    note(f'{model} · {name}: HTTP {e.code} ({time.time() - t0:.0f}초) {msg}')
                     if e.code == 400 and body['generationConfig'].get('thinkingConfig', {}).get('thinkingLevel') == 'minimal' and 'think' in msg.lower():
                         body['generationConfig']['thinkingConfig'] = {'thinkingLevel': 'low'}   # minimal 을 모르는 모델 → low 로 다시
                         NO_MINIMAL.add(model)
@@ -319,7 +319,7 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                         SPENT.add((name, model))
                     break
                 except Exception as e:           # 시간 초과 등 → 같은 서비스 키로 이 모델은 다시 안 기다림
-                    note(f'{model} · {name}: {type(e).__name__} {str(e)[:200]}')
+                    note(f'{model} · {name}: {type(e).__name__} ({time.time() - t0:.0f}초) {str(e)[:200]}')
                     SPENT.update((n, model) for n, _, p in keys if p == prov)
                     break
     sys.exit('AI 호출 실패\n' + '\n'.join(errors))
@@ -448,7 +448,7 @@ def make_chat(store, cfg):
     if imgs:
         prompt += fix_josa(f'\n- {u}이(가) 사진을 보냈어 (첨부). 사진을 직접 보고 그 내용에 맞게 반응해.')
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
-                         think_level=think(cfg, 'chat'), images=imgs)
+                         think_level=think(cfg, 'chat'), images=imgs, wait=60)   # 메시지는 1분 넘게 붙잡고 있지 않음
     at = stamp()
     patch = {'chat': [{'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model} for b in bubbles(cfg, text)],
              'answered_upto': max(r['at'] for r in pending)}
