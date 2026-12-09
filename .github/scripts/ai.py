@@ -6,6 +6,7 @@
   python ai.py memory --out p.json                 # 기억 지금 바로 다시 정리
   python ai.py nudge  [--force] --out p.json       # 선톡 (예약 실행으로 한 시간에 한 번 깨어나서 보낼지 판단)
   python ai.py apply  p.json                       # 만든 결과를 최신 data/chat.json 에 덧붙임 (두 번 해도 같음)
+  python ai.py usage  u.json                       # 이번에 AI 부른 횟수·한도 막힘을 data/usage.json 에 더함 (USAGE_OUT 에 모인 것)
 
 필요한 Secret: GEMINI_API_KEY (서브 키 GEMINI_API_KEY_2 ~ _4 는 있으면 한도 찰 때 차례로), VAULT_KEY
   Vertex AI(익스프레스 모드 API 키)를 쓰면 VERTEX_API_KEY (~ _4). 어느 쪽을 쓸지는 설정 → AI → 연결 (config.json 의 provider)
@@ -30,6 +31,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 STORE = 'data/chat.json'
 CONFIG = 'data/config.json'
 STAMPS = 'data/stamps.json'
+USAGE = 'data/usage.json'
 ARCHIVE = 'data/archive/'
 KEEP_DAYS = 90
 TXT = 'ENC1.'
@@ -213,6 +215,7 @@ URLS = {'aistudio': 'https://generativelanguage.googleapis.com/v1beta/models/{}:
 SAFETY = [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in (
     'HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_DANGEROUS_CONTENT', 'HARM_CATEGORY_SEXUALLY_EXPLICIT')]
 SPENT = set()
+USED = []                           # 이번 실행에서 AI 부른 기록 (키 '이름'·모델·성공/막힘만. 키 값·대화 내용은 안 담김)
 NO_THINK = set()
 NO_MINIMAL = set()
 
@@ -228,6 +231,44 @@ def api_keys():
         need = {'vertex': 'VERTEX_API_KEY', 'both': 'VERTEX_API_KEY 나 GEMINI_API_KEY'}.get(PROVIDER, 'GEMINI_API_KEY')
         sys.exit(f'{need} 가 없어요. 저장소 Settings → Secrets and variables → Actions 에 넣어 주세요.')
     return out
+
+
+def used(name, model, prov, ok, why=''):
+    """설정 → AI 의 '오늘 사용량' 용. 실패로 끝나도 남게 부를 때마다 바로 파일에 씀"""
+    USED.append({'k': name, 'p': prov, 'm': model, 'ok': ok, 'why': why, 'at': stamp()})
+    if os.environ.get('USAGE_OUT'):
+        write_plain(os.environ['USAGE_OUT'], USED)
+
+
+def quota_kind(msg):
+    m = msg.lower()
+    return 'day' if 'perday' in m else 'min' if 'perminute' in m else ''
+
+
+PACIFIC = ZoneInfo('America/Los_Angeles')     # 무료 한도는 미국 서부 자정에 초기화
+
+
+def add_usage(u, events):
+    """u = { day: 미국 서부 날짜, keys: { 키이름: { p, models: { 모델: { n, stop: {at, why} | None } } } }, at }"""
+    u = u if isinstance(u, dict) else {}
+    for e in events:
+        try:
+            d = datetime.fromisoformat(e['at']).astimezone(PACIFIC).strftime('%Y-%m-%d')
+        except Exception:
+            continue
+        if d < (u.get('day') or ''):
+            continue
+        if d > (u.get('day') or ''):
+            u = {'day': d, 'keys': {}}
+        k = u['keys'].setdefault(e['k'], {'p': e.get('p') or '', 'models': {}})
+        m = k['models'].setdefault(e['m'], {'n': 0, 'stop': None})
+        if e.get('ok'):
+            m['n'] += 1
+            m['stop'] = None
+        else:
+            m['stop'] = {'at': e['at'], 'why': e.get('why') or ''}
+        u['at'] = max(u.get('at') or '', e['at'])
+    return u
 
 
 BUDGET = int(os.environ.get('AI_BUDGET') or 240)   # 전체 기다리는 시간(초). 넘으면 바로 실패로 끝냄
@@ -297,6 +338,7 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                           f'입력 {u.get("promptTokenCount", "?")} / 생각 {u.get("thoughtsTokenCount", 0)} / 답 {u.get("candidatesTokenCount", "?")} 토큰')
                     cand = (data.get('candidates') or [{}])[0]
                     text = ''.join(p.get('text', '') for p in (cand.get('content') or {}).get('parts') or [] if not p.get('thought')).strip()
+                    used(name, model, prov, True)       # 빈 응답도 한도는 쓰니까 셈
                     if text:
                         print(f'[모델] {model} · {name}')
                         return text, model
@@ -321,6 +363,7 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                         SPENT.update((n, model) for n, _, p in keys if p == prov)
                         break
                     if e.code == 429:                # 한도 → 기다리지 않고 바로 다음 키
+                        used(name, model, prov, False, quota_kind(msg))
                         SPENT.add((name, model))
                         break
                     if e.code in (500, 503) and attempt == 0:
@@ -1047,7 +1090,7 @@ def apply(store, patch):
 def main():
     global TZ
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'note', 'apply'])
+    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'note', 'apply', 'usage'])
     ap.add_argument('patch', nargs='?')
     ap.add_argument('--date', default='')
     ap.add_argument('--force', action='store_true')
@@ -1060,6 +1103,16 @@ def main():
         pass
     global PROVIDER
     PROVIDER = str(cfg.get('provider') or 'aistudio')
+    if a.mode == 'usage':
+        try:
+            with open(a.patch, encoding='utf-8') as f:
+                events = json.load(f)
+        except (OSError, TypeError, ValueError):
+            print('더할 사용량이 없어요.')
+            return
+        write(USAGE, add_usage(load(USAGE, {}), events))
+        print('사용량 적었어요.')
+        return
     if a.mode == 'apply':
         try:
             with open(a.patch, encoding='utf-8') as f:

@@ -1653,9 +1653,57 @@
         bindFields(box);
     }
 
+    // ---------------------------------------------------------------- 오늘 AI 사용량 (data/usage.json · Actions 가 AI 부를 때마다 적음)
+    //   { day: 미국 서부 날짜, keys: { 'GEMINI_API_KEY': { p, models: { 모델: { n, stop: { at, why: 'day'|'min'|'' } | null } } } }, at }
+    var USAGE = 'data/usage.json';
+    function pacific(d) {        // 무료 한도는 미국 서부 자정에 초기화
+        var o = {};
+        new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+            .formatToParts(d || new Date()).forEach(function (p) { o[p.type] = p.value; });
+        return { day: o.year + '-' + o.month + '-' + o.day, sec: (+o.hour % 24) * 3600 + +o.minute * 60 + +o.second };
+    }
+    function resetLabel() {
+        var p = pacific(), at = stamp(new Date(Date.now() + (86400 - p.sec) * 1000)), left = Math.round((86400 - p.sec) / 60);
+        return timeLabel(at) + ' (' + (left >= 60 ? Math.floor(left / 60) + '시간 ' : '') + (left % 60) + '분 뒤)';
+    }
+    function keyLabel(k) {
+        var m = /^(GEMINI|VERTEX)_API_KEY(?:_(\d))?$/.exec(k);
+        return m ? (m[1] === 'VERTEX' ? 'Vertex' : 'AI Studio') + ' ' + (m[2] || 1) + '번 키' : k;
+    }
+    function usageHTML(u) {
+        var today = u && u.day === pacific().day, keys = today ? Object.keys(u.keys || {}) : [];
+        var order = function (k) { return (/^VERTEX/.test(k) ? 0 : 10) + (+(/_(\d)$/.exec(k) || [0, 1])[1]); };
+        keys.sort(function (a, b) { return order(a) - order(b); });
+        var total = 0;
+        var rows = keys.map(function (k) {
+            var ms = u.keys[k].models || {}, names = Object.keys(ms), n = 0, worst = '';
+            var lines = names.map(function (m) {
+                var x = ms[m] || {}, st = x.stop, tag;
+                n += x.n || 0;
+                if (!st) tag = '<span class="us-ok">🟢 사용 중</span>';
+                else if (st.why === 'min') tag = '<span class="us-min">🟡 잠깐 막힘 ' + esc(timeLabel(st.at)) + '</span>';
+                else tag = '<span class="us-stop">🔴 ' + (st.why === 'day' ? '오늘 끝' : '막힘') + ' ' + esc(timeLabel(st.at)) + '</span>';
+                if (st && (st.why !== 'min' || !worst)) worst = st.why === 'min' ? 'min' : 'stop';
+                return '<div class="us-m"><span class="us-name">' + esc(m) + '</span><b>' + (x.n || 0) + '번</b>' + tag + '</div>';
+            }).join('');
+            total += n;
+            return '<div class="us-key' + (worst ? ' ' + worst : '') + '"><div class="us-kh"><b>' + esc(keyLabel(k)) + '</b><small>' + n + '번</small></div>' + lines + '</div>';
+        }).join('');
+        return '<div class="us-sum"><b>' + (total ? '오늘 ' + total + '번 불렀어요' : '오늘은 아직 안 불렀어요') + '</b><small>다음 초기화 ' + esc(resetLabel()) + '</small></div>' + rows +
+            '<div class="hint">우리 앱이 직접 센 숫자라 구글 쪽 숫자와 조금 다를 수 있어요.<br>🔴 오늘 끝 = 구글이 하루 한도가 찼다고 알려 줌<br>🟡 잠깐 막힘 = 1분 한도라 조금 뒤 풀려요<br>🔴 막힘 = 구글이 이유를 안 알려 줌<br>한 번 성공하면 다시 🟢로 바뀌어요.</div>';
+    }
+    async function loadUsage(box) {
+        var el = $('#usage', box); if (!el) return;
+        try {
+            var u = (await Core.readJSON(USAGE, null)).data;
+            if (el.isConnected) el.innerHTML = usageHTML(u);
+        } catch (e) { if (el.isConnected) el.innerHTML = '<div class="hint">사용량을 못 읽었어요 (' + esc(errText(e)) + ')</div>'; }
+    }
+
     function pageAI(box) {
         var think = [['off', '끄기'], ['low', '낮음'], ['medium', '보통'], ['high', '높음']];
-        box.innerHTML = '<div class="box"><span class="box-t">대화 상황</span>' +
+        box.innerHTML = '<div class="box"><span class="box-t">오늘 사용량</span><div id="usage"><div class="hint">불러오는 중…</div></div></div>' +
+            '<div class="box"><span class="box-t">대화 상황</span>' +
             field('scene', '쿄헤이랑 어디서 말하는 느낌일까요?', { type: 'select', def: 'mix', options: [
                 ['mix', '알아서 섞기 — 같이 있으면 옆에서, 떨어져 있으면 메신저로'],
                 ['together', '같이 있음 — 늘 옆에서 말하듯이'],
@@ -1687,6 +1735,7 @@
             field('history', '읽을 대화: 최근 N개', { type: 'number', ph: '30' }) +
             field('history_days', '읽을 대화: 최근 N일', { type: 'number', step: '0.5', ph: '3' }) + '</div>';
         bindFields(box);
+        loadUsage(box);
     }
 
     function pageMemory(box) {

@@ -67,22 +67,28 @@ jobs:
           args=("$MODE" --out "$RUNNER_TEMP/patch.json")
           [ -n "$DAY" ] && args+=(--date "$DAY")
           [ "$FORCE" = "true" ] && args+=(--force)
-          python .github/scripts/ai.py "${args[@]}"
+          USAGE_OUT="$RUNNER_TEMP/usage.json" python .github/scripts/ai.py "${args[@]}"
 
+      # 만들기가 실패해도 'AI 부른 횟수·한도 막힘'은 남기려고 늘 실행 (설정 → AI → 오늘 사용량)
       - name: 저장
+        if: always()
         run: |
-          [ -f "$RUNNER_TEMP/patch.json" ] || { echo '저장할 것 없음'; exit 0; }
+          [ -f "$RUNNER_TEMP/patch.json" ] || [ -f "$RUNNER_TEMP/usage.json" ] || { echo '저장할 것 없음'; exit 0; }
           git config user.name 'ai-bot'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           # 그 사이 사이트에서 메시지를 또 보냈어도 겹치지 않게: 최신본을 받고 결과만 덧붙여서 올림
           for i in 1 2 3 4 5; do
             git fetch -q origin "$GITHUB_REF_NAME"
             git reset -q --hard FETCH_HEAD
-            python .github/scripts/ai.py apply "$RUNNER_TEMP/patch.json"
+            [ -f "$RUNNER_TEMP/patch.json" ] && python .github/scripts/ai.py apply "$RUNNER_TEMP/patch.json"
+            [ -f "$RUNNER_TEMP/usage.json" ] && python .github/scripts/ai.py usage "$RUNNER_TEMP/usage.json"
             git add data
             git diff --cached --quiet && { echo '바뀐 것 없음'; exit 0; }
             git commit -q -m "AI: $MODE"
-            git push -q origin "HEAD:$GITHUB_REF_NAME" && { touch "$RUNNER_TEMP/saved"; exit 0; }
+            if git push -q origin "HEAD:$GITHUB_REF_NAME"; then
+              [ -f "$RUNNER_TEMP/patch.json" ] && touch "$RUNNER_TEMP/saved"
+              exit 0
+            fi
             sleep $((i * 3))
           done
           exit 1

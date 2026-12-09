@@ -634,3 +634,16 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .ev-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 .ev-row label, .ev-one { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--sub); }
 .ev-one { margin-top: 8px; }
+
+/* 설정 → AI → 오늘 사용량 */
+.us-sum { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px; background: var(--fill); margin-bottom: 8px; }
+.us-sum small { color: var(--sub); font-size: 12px; }
+.us-key { padding: 10px 14px; border-radius: 14px; border: 1px solid var(--line); margin-bottom: 8px; }
+.us-key.stop { border-color: #f2a7a7; }
+.us-key.min { border-color: #f3d98b; }
+.us-kh { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+.us-kh small { color: var(--sub); font-size: 12px; }
+.us-m { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 5px 0; font-size: 13px; border-top: 1px dashed var(--sep); }
+.us-kh + .us-m { border-top: 0; }
+.us-name { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
+.us-m > span:last-child { grid-column: 1 / -1; font-size: 12px; color: var(--sub); }
