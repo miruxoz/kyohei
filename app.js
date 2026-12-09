@@ -543,21 +543,31 @@
     // ---------------------------------------------------------------- 글씨 (테마와 따로 · theme.json 의 font, fonts)
     //   font = { use: 'system' | 기본 글꼴 이름 | 올린 폰트 id, size }, fonts = [{ id, name, path, size }]
     //   올린 폰트는 암호화해서 data/fonts/ 에. 이 기기엔 풀어서 기억(캐시)해 두고 다음부턴 바로
-    var SYS_FONT = Theme.FONTS.system.css, fontLoad = {}, fontReady = {};
+    var SYS_FONT = Theme.FONTS.system.css, fontLoad = {}, fontReady = {}, fontBytes = {}, kanjiLoad = {}, kanjiReady = {};
+    var KANJI = 'U+3005-3007, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+20000-2FA1F';   // 한자 (々〆〇 포함)
     var FONT_KEYS = ['system', 'thinmulmaru', 'mona12', 'umdot12'];
-    function fontConf() { var f = S.theme.font || {}; return { use: f.use || 'system', size: Math.min(22, Math.max(12, +f.size || 16)) }; }
+    function fontConf() { var f = S.theme.font || {}; return { use: f.use || 'system', size: Math.min(22, Math.max(12, +f.size || 16)), kanji: f.kanji || '' }; }
+    function myFont(id) { return id ? (S.theme.fonts || []).filter(function (x) { return x.id === id; })[0] : null; }
     function fontFamily(id) { return "'uf_" + id + "', " + SYS_FONT; }
     function fontCacheKey(id) { return siteURL() + '__font/' + id; }
     function applyFont() {
         var f = fontConf(), st = document.documentElement.style;
         st.setProperty('--fs', f.size + 'px');
-        if (Theme.FONTS[f.use]) { st.setProperty('--font', Theme.FONTS[f.use].css); return; }
-        var it = (S.theme.fonts || []).filter(function (x) { return x.id === f.use; })[0];
-        if (!it) { st.setProperty('--font', SYS_FONT); return; }
-        if (fontReady[it.id]) { st.setProperty('--font', fontFamily(it.id)); return; }
-        st.setProperty('--font', SYS_FONT);
-        loadFont(it).then(function () { if (fontConf().use === it.id) st.setProperty('--font', fontFamily(it.id)); })
+        var it = Theme.FONTS[f.use] ? null : myFont(f.use), k = myFont(f.kanji), wait = [];
+        var main = Theme.FONTS[f.use] ? Theme.FONTS[f.use].css : it && fontReady[it.id] ? fontFamily(it.id) : SYS_FONT;
+        st.setProperty('--font', (k && kanjiReady[k.id] ? "'uk_" + k.id + "', " : '') + main);     // 한자만 따로 (맨 앞에)
+        if (it && !fontReady[it.id]) wait.push(loadFont(it));
+        if (k && !kanjiReady[k.id]) wait.push(loadKanji(k));
+        if (wait.length) Promise.all(wait).then(function () { var g = fontConf(); if (g.use === f.use && g.kanji === f.kanji) applyFont(); })
             .catch(function () { toast('폰트를 못 불러왔어요. 잠시 뒤 다시 열어 주세요', 3000); });
+    }
+    function loadKanji(it) {
+        if (kanjiLoad[it.id]) return kanjiLoad[it.id];
+        kanjiLoad[it.id] = loadFont(it).then(async function () {
+            var ff = new FontFace('uk_' + it.id, fontBytes[it.id].slice(0), { unicodeRange: KANJI });
+            await ff.load(); document.fonts.add(ff); kanjiReady[it.id] = true;
+        }).catch(function (e) { delete kanjiLoad[it.id]; throw e; });
+        return kanjiLoad[it.id];
     }
     function loadFont(it) {
         if (fontLoad[it.id]) return fontLoad[it.id];
@@ -570,6 +580,7 @@
                 bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
                 try { if (cache) await cache.put(fontCacheKey(it.id), new Response(bytes.slice(0))); } catch (e) {}
             }
+            fontBytes[it.id] = bytes.slice(0);
             var ff = new FontFace('uf_' + it.id, bytes);
             await ff.load(); document.fonts.add(ff); fontReady[it.id] = true;
             return true;
@@ -582,7 +593,7 @@
         var bytes = new Uint8Array(await file.arrayBuffer()), id = uid('f');
         var ff = new FontFace('uf_' + id, bytes.buffer.slice(0));
         try { await ff.load(); } catch (e) { throw new Error('이 파일은 폰트로 열리지 않아요'); }
-        document.fonts.add(ff); fontReady[id] = true; fontLoad[id] = Promise.resolve(true);
+        document.fonts.add(ff); fontReady[id] = true; fontLoad[id] = Promise.resolve(true); fontBytes[id] = bytes.buffer.slice(0);
         var p = 'data/fonts/' + id + '.enc', sealed = await Core.seal(bytes);
         await Core.api('/contents/' + p, { method: 'PUT', body: { message: '폰트', content: btoa(sealed), branch: 'main' } });
         try { await (await caches.open('kyohei-fonts')).put(fontCacheKey(id), new Response(bytes.buffer.slice(0))); } catch (e) {}
@@ -594,7 +605,7 @@
             await Core.api('/contents/' + it.path, { method: 'DELETE', body: { message: '폰트 지우기', sha: meta.sha, branch: 'main' } });
         } catch (e) { if (e.status !== 404) throw e; }
         try { await (await caches.open('kyohei-fonts')).delete(fontCacheKey(it.id)); } catch (e) {}
-        delete fontLoad[it.id]; delete fontReady[it.id];
+        delete fontLoad[it.id]; delete fontReady[it.id]; delete fontBytes[it.id]; delete kanjiLoad[it.id]; delete kanjiReady[it.id];
     }
     function loadEmoji() {
         (S.theme.emoji || []).forEach(function (em) {
@@ -1614,6 +1625,11 @@
             '<div class="btns"><button type="button" class="btn small" id="btn-font-up">＋ 폰트 파일 올리기</button></div>' +
             '<input type="file" id="file-font" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2,application/font-woff,application/x-font-ttf,application/octet-stream" hidden>' +
             '<div class="hint">.ttf · .otf · .woff · .woff2 (15MB까지). 암호화해서 저장하고, 한 번 받은 폰트는 기기에 기억해 둬요.</div>' +
+            '<label class="f" style="margin-top:16px"><span>한자 폰트</span><select id="kanji-sel"><option value="">따로 안 정하기</option>' +
+            (S.theme.fonts || []).map(function (it) { return '<option value="' + esc(it.id) + '"' + (F.kanji === it.id ? ' selected' : '') + '>' + esc(it.name) + '</option>'; }).join('') + '</select></label>' +
+            '<div class="btns"><button type="button" class="btn small" id="btn-kanji-up">＋ 한자 폰트 올리기</button></div>' +
+            '<input type="file" id="file-kanji" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2,application/font-woff,application/x-font-ttf,application/octet-stream" hidden>' +
+            '<div class="hint">한자만 이 폰트로 보여요. 한글·가나·영어는 위에서 고른 글씨 그대로예요.</div>' +
             '<label class="f" style="margin-top:16px"><span>글씨 크기 <b id="fs-v">' + F.size + '</b>px</span><div class="fs-row"><small style="font-size:12px">가</small>' +
             '<input type="range" id="fs-in" min="12" max="22" step="1" value="' + F.size + '"><small style="font-size:20px">가</small></div></label>' +
             '<div class="font-sample">안녕, ' + esc(conf('user_name')) + '! 오늘 하루는 어땠어? (*´꒳`*)<br>あーもう、会いたい。 ABC 123 ♡</div></div>' +
@@ -1643,6 +1659,22 @@
                 S.theme.fonts = (S.theme.fonts || []).concat([it]); setFont({ use: it.id });
                 await saveTheme(function (d) { d.fonts = (d.fonts || []).concat([it]); d.font = Object.assign({}, d.font || {}, { use: it.id }); }, '폰트 올리기');
                 toast('「' + it.name + '」 글씨로 바꿨어요 ♡', 2500); renderSettings();
+            } catch (err) { toast('못 올렸어요: ' + errText(err), 4000); btn.disabled = false; }
+        };
+        $('#kanji-sel').onchange = function () {
+            var v = this.value; setFont({ kanji: v });
+            saveTheme(function (d) { d.font = Object.assign({}, d.font || {}, { kanji: v }); }, '한자 폰트');
+        };
+        $('#btn-kanji-up').onclick = function () { $('#file-kanji').click(); };
+        $('#file-kanji').onchange = async function (e) {
+            var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+            var btn = $('#btn-kanji-up'); btn.disabled = true;
+            toast('폰트 올리는 중… (큰 파일은 조금 걸려요)', 120000);
+            try {
+                var it = await uploadFont(f);
+                S.theme.fonts = (S.theme.fonts || []).concat([it]); setFont({ kanji: it.id });
+                await saveTheme(function (d) { d.fonts = (d.fonts || []).concat([it]); d.font = Object.assign({}, d.font || {}, { kanji: it.id }); }, '한자 폰트 올리기');
+                toast('한자를 「' + it.name + '」 글씨로 바꿨어요 ♡', 2500); renderSettings();
             } catch (err) { toast('못 올렸어요: ' + errText(err), 4000); btn.disabled = false; }
         };
         $('#btn-kt').onclick = function () { $('#file-kt').click(); };
@@ -1675,6 +1707,7 @@
                     await saveTheme(function (d) {
                         d.fonts = (d.fonts || []).filter(function (x) { return x.id !== it.id; });
                         if ((d.font || {}).use === it.id) d.font.use = 'system';
+                        if ((d.font || {}).kanji === it.id) d.font.kanji = '';
                     }, '폰트 지우기');
                     toast('폰트를 지웠어요'); renderSettings();
                 } catch (err) { toast('못 지웠어요: ' + errText(err), 3500); }

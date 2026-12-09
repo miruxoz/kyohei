@@ -329,7 +329,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   white-space: pre-wrap; word-break: break-word; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 [data-dark="1"] .paper { background-color: var(--panel); }
-.paper .l-ko { color: var(--sub); font-size: .9em; }      /* あ 모드: 일본어 문단 아래 해석 */
+.paper .l-ko { color: var(--sub); font-size: .9em; line-height: 1; }   /* 줄 높이를 안 늘려서 편지지 줄이 안 밀리게 */      /* あ 모드: 일본어 문단 아래 해석 */
 .paper .pd { text-align: right; color: var(--sub); font-size: .85em; margin-bottom: .2em; }
 .paper .ps { text-align: right; margin-top: .6em; }
 .thread .row { margin: 6px 0; }
