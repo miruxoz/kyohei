@@ -916,3 +916,5 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 #tab-feed.fd-post-mode #feed { padding-bottom: calc(var(--clear) + 76px); }
 
 .overlay.above { z-index: 22; }      /* 채팅방 메뉴에서 연 것: 메뉴 위에 (뒤로가기 → 메뉴) */
+.le-p + .le-p { margin-top: 12px; }
+.le-p .le-ko { margin-top: 6px; }

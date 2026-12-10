@@ -2452,10 +2452,34 @@
         } catch (e) { toast(errText(e)); renderLetter(); return; }
         cmStamp = null; askReply(day);
     }
+    async function editLetter(day) {           // 문단마다 일본어 · 한국어(해석)를 나란히 고치기
+        var lt = S.chat.letters[day]; if (!lt) return;
+        var ps = splitTr(lt.body), dual = ps.some(function (p) { return p.ko != null; });
+        var html = '<div class="f-t">편지 고치기</div>' + (dual ? '<div class="hint">문단마다 위는 일본어(원문), 아래는 한국어(해석)예요.</div>' : '') +
+            ps.map(function (p, i) {
+                return '<div class="le-p">' + (dual ? '<div class="hint">' + (i + 1) + '번째 문단</div>' : '') +
+                    '<textarea class="in sm" data-lja="' + i + '">' + esc(p.ja || '') + '</textarea>' +
+                    (p.ko != null ? '<textarea class="in sm le-ko" data-lko="' + i + '">' + esc(p.ko) + '</textarea>' : '') + '</div>';
+            }).join('');
+        var v = await modal(html, [{ label: '취소', value: null }, { label: '저장', cls: 'main', value: function (m) {
+            return ps.map(function (p, i) {
+                var ja = $('[data-lja="' + i + '"]', m).value.trim(), k = $('[data-lko="' + i + '"]', m);
+                var ko = k ? k.value.replace(/\]\]/g, ']').trim() : '';
+                return !ja ? '' : ja + (ko ? '\n[[해석: ' + ko + ']]' : '');
+            }).filter(Boolean).join('\n\n');
+        } }]);
+        if (v == null) return;
+        if (!v.trim()) { toast('내용이 비었어요'); return; }
+        try {
+            adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) { var x = (d.letters || {})[day]; if (x) { x.body = v; x.edited = stamp(); } }, '편지 고치기'));
+            renderLetters(); toast('편지를 고쳤어요');
+        } catch (e) { toast('저장 못 했어요: ' + errText(e), 3500); }
+    }
     function letterMenu(day) {
         var lt = S.chat.letters[day]; if (!lt) return;
         sheet(dayLabel(day) + ' 편지', [
             { label: '↻ 다시 쓰기', fn: async function () { if (await confirmBox('이 편지를 새로 받을까요? 지금 편지와 답장은 사라져요.', '다시 쓰기')) { S.letterOpen = day; askLetter(day, true); } } },
+            { label: '✎ 고치기', fn: function () { editLetter(day); } },
             { label: '⎘ 복사', fn: function () { copy(letterPlain(lt.body)); } },
             { label: '✕ 삭제', fn: async function () {
                 if (!(await confirmBox('이 편지를 지울까요?', '삭제'))) return;
