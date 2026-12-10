@@ -588,10 +588,16 @@ def events_ctx(store, cfg):
     till = (today + timedelta(days=14)).isoformat()
     t0 = today.isoformat()
     who_l = {'us': '둘', 'ai': '네 일정', 'me': C(cfg, 'user_name') + ' 일정'}
-    evs = sorted((e for e in store.get('events') or [] if (e.get('end') or e.get('date') or '') >= t0 and (e.get('date') or '') <= till),
-                 key=lambda e: (e.get('date') or '', e.get('time') or ''))
+    evs = [e for e in store.get('events') or [] if not e.get('yearly') and (e.get('end') or e.get('date') or '') >= t0 and (e.get('date') or '') <= till]
+    yearly = [e for e in store.get('events') or [] if e.get('yearly') and re.fullmatch(r'\d{4}-\d{2}-\d{2}', e.get('date') or '')]
+    for e in yearly:                                    # 매년 반복 → 앞으로 2주 안에 돌아오면 그 해 날짜로
+        for y in (today.year, today.year + 1):
+            d = f"{y}{e['date'][4:]}"
+            if e['date'] <= d and t0 <= d <= till:
+                evs.append(dict(e, date=d))
+    evs.sort(key=lambda e: (e.get('date') or '', e.get('time') or ''))
     lines = [f"- {e['date'][5:]}{'~' + e['end'][5:] if e.get('end') else ''}{' ' + e['time'] if e.get('time') else ''} "
-             f"[{who_l.get(e.get('who'), '둘')}] {e.get('title') or ''}" for e in evs[:20]]
+             f"[{who_l.get(e.get('who'), '둘')}] {e.get('title') or ''}{' (매년)' if e.get('yearly') else ''}" for e in evs[:20]]
     try:
         start = date.fromisoformat(str(C(cfg, 'anniv') or ''))
         for k in [100 * i for i in range(1, 31)]:
@@ -604,7 +610,9 @@ def events_ctx(store, cfg):
                 lines.append(f'- {d.isoformat()[5:]} {y}주년')
     except ValueError:
         pass
-    return fix_josa(anniv_line(cfg)) + ('\n'.join(lines) or '(앞으로 2주 일정 없음)')
+    every = ', '.join(f"{e['date'][5:]} {e.get('title') or ''}" for e in sorted(yearly, key=lambda e: e['date'][5:]))
+    return (fix_josa(anniv_line(cfg)) + ('\n'.join(lines) or '(앞으로 2주 일정 없음)') +
+            (f'\n(매년 챙기는 날: {every})' if every else ''))
 
 
 def event_patch(store, cfg, evs, at, model):

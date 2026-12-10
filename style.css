@@ -634,6 +634,8 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .ev-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 .ev-row label, .ev-one { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--sub); }
 .ev-one { margin-top: 8px; }
+.ev-chk { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; }
+.ev-chk input { width: 18px; height: 18px; accent-color: var(--accent); }
 
 /* 설정 → AI → 오늘 사용량 */
 .us-sum { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px; background: var(--fill); margin-bottom: 8px; }

@@ -1188,7 +1188,7 @@
     function todayStr() { return stamp().slice(0, 10); }
     function dayNum(s) { return Math.round(new Date(s + 'T12:00:00').getTime() / 86400000); }
     function evsOn(day) {
-        return (S.chat.events || []).filter(function (e) { return e.date <= day && day <= (e.end || e.date); })
+        return (S.chat.events || []).filter(function (e) { return e.yearly ? e.date <= day && e.date.slice(5) === day.slice(5) : e.date <= day && day <= (e.end || e.date); })   // yearly = 매년 반복
             .sort(function (a, b) { return (a.time || '') < (b.time || '') ? -1 : 1; });
     }
     function annivOn(day) {                  // 100일 단위 · 주년
@@ -1253,7 +1253,7 @@
         if (an) html += '<div class="cs-ev w-ann"><i></i><div><b>💕 사귄 지 ' + esc(an) + '</b></div></div>';
         evs.forEach(function (e) {
             html += '<button type="button" class="cs-ev w-' + esc(e.who || 'us') + '" data-ev="' + esc(e.id) + '"><i></i><div><b>' + esc(e.title || '(제목 없음)') + '</b>' +
-                '<small>' + esc(evWhoLabel(e.who)) + (e.time ? ' · ' + esc(e.time) : '') + (e.end ? ' · ' + esc(e.date.slice(5).replace('-', '/')) + '~' + esc(e.end.slice(5).replace('-', '/')) : '') +
+                '<small>' + esc(evWhoLabel(e.who)) + (e.yearly ? ' · 🔁 매년' : '') + (e.time ? ' · ' + esc(e.time) : '') + (e.end ? ' · ' + esc(e.date.slice(5).replace('-', '/')) + '~' + esc(e.end.slice(5).replace('-', '/')) : '') +
                 (e.from === 'ai' ? ' · ' + esc(shortAi()) + ' 추가' : '') + '</small>' + (e.memo ? '<p>' + esc(e.memo) + '</p>' : '') + '</div></button>';
         });
         if (!an && !evs.length) html += '<div class="cs-empty"><b>일정이 없어요</b><small>＋를 눌러 일정을 만들어 보세요</small></div>';
@@ -1299,7 +1299,7 @@
         if (e) btns.push({ label: '삭제', value: 'del' });
         btns.push({ label: '저장', cls: 'main', value: function (m) {
             return { title: $('#ev-t', m).value.trim(), who: ($('input[name="ev-who"]:checked', m) || {}).value || 'us', date: $('#ev-d', m).value,
-                end: $('#ev-e', m).value, time: $('#ev-tm', m).value, memo: $('#ev-m', m).value.trim() };
+                end: $('#ev-e', m).value, time: $('#ev-tm', m).value, memo: $('#ev-m', m).value.trim(), yearly: $('#ev-y', m).checked };
         } });
         var v = await modal('<div class="f-t">' + (e ? '일정 고치기' : '새 일정') + '</div>' +
             '<input type="text" class="in" id="ev-t" placeholder="제목" maxlength="40" value="' + esc(e ? e.title || '' : '') + '">' +
@@ -1307,6 +1307,7 @@
             '<div class="ev-row"><label>날짜<input type="date" class="in" id="ev-d" value="' + esc(e ? e.date : day) + '"></label>' +
             '<label>시간 (없어도 돼요)<input type="time" class="in" id="ev-tm" value="' + esc(e ? e.time || '' : '') + '"></label></div>' +
             '<label class="ev-one">끝나는 날 (며칠 이어질 때만)<input type="date" class="in" id="ev-e" value="' + esc(e ? e.end || '' : '') + '"></label>' +
+            '<label class="ev-chk"><input type="checkbox" id="ev-y"' + (e && e.yearly ? ' checked' : '') + '><span>🔁 매년 반복 (생일 · 기념일)</span></label>' +
             '<textarea class="in" id="ev-m" placeholder="메모" style="margin-top:8px">' + esc(e ? e.memo || '' : '') + '</textarea>', btns);
         if (!v) return;
         if (v === 'del') {
@@ -1324,7 +1325,8 @@
                 var x = d.events.filter(function (y) { return y.id === nid; })[0];
                 if (!x) { x = { id: nid, from: 'me', at: stamp() }; d.events.push(x); }
                 x.title = v.title; x.who = v.who; x.date = v.date;
-                if (v.end && v.end > v.date) x.end = v.end; else delete x.end;
+                if (v.yearly) x.yearly = true; else delete x.yearly;
+                if (v.end && v.end > v.date && !v.yearly) x.end = v.end; else delete x.end;
                 if (v.time) x.time = v.time; else delete x.time;
                 if (v.memo) x.memo = v.memo; else delete x.memo;
             }, id ? '일정 고치기' : '일정 추가'));
