@@ -1454,6 +1454,23 @@
             if (e.target.id === 'cl-in' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); callSay(); }
         });
     }
+    // 끝난 통화 내용 다시 보기 (자막 모양 그대로 · 가/あ 설정 따라감)
+    function callLog(c) {
+        var sh = $('#sheet'), dur = callDur(c);
+        sh.innerHTML = '<div class="sh ctx"><div class="ctx-h"><span class="cr-i">' + CI.phone + '</span><span><b>' + (c.by === 'ai' ? esc(shortAi()) + '에게 온 전화' : esc(shortAi()) + '에게 건 전화') + '</b>' +
+            '<small>' + esc(dayLabel(c.at)) + ' ' + esc(timeLabel(c.start || c.at)) + (dur ? ' · ' + dur : '') + '</small></span></div>' +
+            '<div class="ctx-l">' + (c.lines || []).map(function (l) {
+                return '<div class="cl-l ' + (l.from === 'ai' ? 'ai' : 'me') + '">' + esc(callLineText(l)) + '</div>';
+            }).join('') + '</div>' +
+            '<div class="ctx-b"><button type="button" data-ctx="x">닫기</button><button type="button" class="call-again" data-ctx="call">' + CI.phone + ' 다시 걸기</button></div></div>';
+        sh.classList.remove('hidden');
+        sh.onclick = function (e) {
+            var b = e.target.closest('[data-ctx]');
+            if (!b && e.target !== sh) return;
+            sh.classList.add('hidden');
+            if (b && b.dataset.ctx === 'call') startCall();
+        };
+    }
     // 쿄헤이가 건 전화가 울리고 있으면 바로 받는 화면
     function callCheck() {
         if (S.callOpen) { renderCall(); return; }
@@ -1466,6 +1483,7 @@
     async function callRowTap(id) {
         var c = callById(id), st = callState(c);
         if (c && (st === 'ring' || st === 'on')) return openCall(id);
+        if (c && (c.lines || []).length) return callLog(c);
         if (await confirmBox(shortAi() + '에게 전화할까요?', '📞 걸기')) startCall();
     }
 

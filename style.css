@@ -989,3 +989,16 @@ html.in-call, html.in-call body { overflow: hidden; }
 .cr-t { display: flex; flex-direction: column; line-height: 1.3; }
 .cr-t b { font-size: 15px; font-weight: 600; }
 .cr-t small { font-size: 12px; opacity: .65; font-variant-numeric: tabular-nums; }
+
+/* 통화 내용 다시 보기 */
+.sheet .sh.ctx { background: #2b2329; color: #fff; padding: 10px 0 calc(var(--safe-b) + 12px); max-height: 82vh; display: flex; flex-direction: column; }
+.sheet .sh.ctx::before { background: rgba(255,255,255,.25); }
+.ctx-h { display: flex; align-items: center; gap: 12px; padding: 4px 20px 14px; border-bottom: 1px solid rgba(255,255,255,.1); }
+.ctx-h .cr-i { background: rgba(255,255,255,.14); color: #fff; }
+.ctx-h b { display: block; font-size: 16px; font-weight: 600; }
+.ctx-h small { font-size: 13px; color: rgba(255,255,255,.6); font-variant-numeric: tabular-nums; }
+.ctx-l { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px; display: flex; flex-direction: column; gap: 14px; overscroll-behavior: contain; }
+.ctx-b { display: flex; gap: 10px; padding: 10px 16px 0; }
+.sheet .ctx-b button { flex: 1; width: auto; text-align: center; padding: 13px 10px; border-radius: 14px; font-size: 15px; background: rgba(255,255,255,.12); color: #fff; }
+.sheet .ctx-b .call-again { background: #34c759; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; }
+.ctx-b .call-again svg { width: 18px; height: 18px; }
