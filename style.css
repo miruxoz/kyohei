@@ -485,7 +485,10 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .sp-grid { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px 10px 12px; align-content: start; overscroll-behavior: contain; }
 .sp-grid button { aspect-ratio: 1; border-radius: 12px; display: grid; place-items: center; padding: 6px; }
 .sp-grid button.on { background: var(--fill); }
-.sp-grid img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.sp-grid img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; min-height: 0; }
+.sp-grid button:has(.sp-n) { aspect-ratio: auto; grid-template-rows: 1fr auto; gap: 2px; }
+.sp-grid button:has(.sp-n) img { aspect-ratio: 1; height: auto; }
+.sp-n { display: block; width: 100%; font-size: 10.5px; line-height: 1.2; opacity: .65; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 #tab-chat { position: relative; }
 #stamp-preview {
   position: absolute; right: 14px; bottom: 120px; z-index: 5; width: 168px; height: 168px; padding: 10px;
@@ -493,6 +496,9 @@ img[data-stamp]:not([src]) { visibility: hidden; }
   box-shadow: 0 6px 24px rgba(0,0,0,.14); cursor: pointer;
 }
 #stamp-preview .pv { width: 100%; height: 100%; object-fit: contain; }
+#stamp-preview:has(.pv-n) { height: auto; }
+#stamp-preview:has(.pv-n) .pv { height: 148px; }
+#stamp-preview .pv-n { margin-top: 4px; font-size: 12px; text-align: center; opacity: .75; word-break: keep-all; }
 #stamp-preview .pv-x { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,.35); color: #fff; font-size: 12px; }
 /* 설정 → 스탬프 */
 .btns.col { flex-direction: column; align-items: stretch; }

@@ -512,16 +512,18 @@
         panel.innerHTML = '<div class="sp-tabs">' + ps.map(function (p) {
             return '<button type="button" data-sptab="' + esc(p.id) + '" class="' + (p.id === cur.id ? 'on' : '') + '" aria-label="' + esc(p.name) + '">' + (p.items[0] ? stampImg(p.items[0]) : esc(p.name.slice(0, 2))) + '</button>';
         }).join('') + '</div><div class="sp-grid">' + (cur.items.length ? cur.items.map(function (it) {
-            return '<button type="button" data-st="' + esc(it.id) + '" class="' + (stampSel && stampSel.id === it.id ? 'on' : '') + '">' + stampImg(it) + '</button>';
+            return '<button type="button" data-st="' + esc(it.id) + '" class="' + (stampSel && stampSel.id === it.id ? 'on' : '') + '">' + stampImg(it) + stampName(it) + '</button>';
         }).join('') : '<div class="empty">이 묶음은 비어 있어요</div>') + '</div>';
         loadStamps(panel);
     }
+    // 고를 때 그림 밑에 뜻(이름)을 작게
+    function stampName(it) { return it.mean ? '<small class="sp-n">' + esc(it.mean) + '</small>' : ''; }
     function pickStamp(id) {
         var cur = stampTab(), it = cur && cur.items.filter(function (x) { return x.id === id; })[0]; if (!it) return;
         if (stampSel && stampSel.id === id) return sendStamp();        // 한 번 더 누르면 보내기
         stampSel = it;
         var pv = $('#stamp-preview');
-        pv.innerHTML = stampImg(it, 'pv') + '<button type="button" class="pv-x" aria-label="닫기">✕</button>';
+        pv.innerHTML = stampImg(it, 'pv') + (it.mean ? '<div class="pv-n">' + esc(it.mean) + '</div>' : '') + '<button type="button" class="pv-x" aria-label="닫기">✕</button>';
         pv.classList.remove('hidden'); placePreview(); play(pv, 'pop-in'); loadStamps(pv); updateSend();
         $$('#stamp-panel [data-st]').forEach(function (b) { b.classList.toggle('on', b.dataset.st === id); });
     }
@@ -558,7 +560,7 @@
             sh.innerHTML = '<div class="sh cmp"><div class="sp-tabs">' + stampPacks('me').map(function (p) {
                 return '<button type="button" data-sptab="' + esc(p.id) + '" class="' + (p.id === tab.id ? 'on' : '') + '" aria-label="' + esc(p.name) + '">' + (p.items[0] ? stampImg(p.items[0]) : esc(p.name.slice(0, 2))) + '</button>';
             }).join('') + '</div><div class="sp-grid">' + (tab.items.length ? tab.items.map(function (it) {
-                return '<button type="button" data-st="' + esc(it.id) + '">' + stampImg(it) + '</button>';
+                return '<button type="button" data-st="' + esc(it.id) + '">' + stampImg(it) + stampName(it) + '</button>';
             }).join('') : '<div class="empty">이 묶음은 비어 있어요</div>') + '</div></div>';
             loadStamps(sh);
         };
