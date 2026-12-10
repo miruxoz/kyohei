@@ -432,8 +432,31 @@ def history(store, cfg, n=None, days=None):
 
 ROW_BY_ID, HIST_REFS = {}, {}
 REPLY_MARK = re.compile(r'\s*\[\[\s*답장\s*[:：]\s*#?\s*(\d+)\s*\]\]\s*')
-REPLY_RULE = ('- {user}이(가) 여러 개를 보냈는데 그중 앞쪽 것에 콕 집어 답하고 싶을 때처럼, 가끔(자연스러울 때만, 대부분은 안 붙여) '
-              '{user}의 특정 메시지에 답장 형태로 보낼 수 있어: 그 말풍선 맨 앞에 [[답장: #번호]]를 붙여 (번호는 대화에서 {user} 말 앞에 붙은 #번호). 화면엔 안 보이고 답장 표시로 바뀌어.\n')
+REPLY_RULE = ('- 답장 표시는 보통은 쓰지 마. {user}이(가) 여러 개를 연달아 보냈는데 그중 앞쪽 것이나 예전 얘기를 콕 집어 답해야 헷갈리지 않을 때만, '
+              '그 말풍선 맨 앞에 [[답장: #번호]]를 붙일 수 있어 (번호는 대화에서 {user} 말 앞에 붙은 #번호, 한 번에 하나만). '
+              '{user}의 가장 마지막 메시지(#{last})에는 절대 붙이지 마 — 그건 그냥 답하면 돼.\n')
+REPLY_EVERY = 5         # 쿄헤이가 답장 표시를 쓴 뒤 이만큼 답을 주고받기 전엔 또 못 씀
+
+
+def reply_ok(store):
+    """쿄헤이 답장 표시를 쓸 수 있는 때인가 (마지막으로 쓴 뒤 답 REPLY_EVERY 번 지났나)"""
+    ai = [r for r in store['chat'] if r.get('from') == 'ai']
+    last = max((r['at'] for r in ai if r.get('re')), default='')
+    return len({r['at'] for r in ai if r['at'] > last}) >= REPLY_EVERY if last else True
+
+
+def reply_guard(store, rows):
+    """답장 표시 정리: 세이 마지막 메시지엔 떼고, 한 번에 하나만, 자주 못 쓰게"""
+    last_me = next((r['id'] for r in reversed(store['view']) if r['from'] == 'me'), None)
+    ok, used = reply_ok(store), False
+    for r in rows:
+        if not r.get('re'):
+            continue
+        if not ok or used or r['re'] == last_me:
+            del r['re']
+        else:
+            used = True
+    return rows
 
 
 def quote_of(cfg, r):
@@ -946,7 +969,7 @@ def make_chat(store, cfg):
               f"{names(cfg, NOTE_RULE)}\n"
               f"{names(cfg, EVENT_RULE)}\n"
               f"{stamp_rule(cfg, stamps)}"
-              f"{names(cfg, REPLY_RULE)}"
+              f"{names(cfg, REPLY_RULE.replace('{last}', str(len(HIST_REFS)))) if reply_ok(store) and len(HIST_REFS) > 1 else ''}"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     if imgs:
         prompt += fix_josa(f'\n- {u}이(가) 사진을 보냈어 (첨부). 사진을 직접 보고 그 내용에 맞게 반응해.')
@@ -956,7 +979,7 @@ def make_chat(store, cfg):
     text, found = take_notes(text)
     text, evs = take_events(text, cfg)
     at = stamp()
-    patch = {'chat': make_rows(cfg, text, at, model, stamps),
+    patch = {'chat': reply_guard(store, make_rows(cfg, text, at, model, stamps)),
              'answered_upto': max(r['at'] for r in pending)}
     if evs:
         patch['events_add'], ev_rows = event_patch(store, cfg, evs, at, model)
@@ -1137,7 +1160,7 @@ def make_nudge(store, cfg, force=False):
     text, found = take_notes(text)
     text, evs = take_events(text, cfg)
     at = stamp()
-    patch = {'chat': make_rows(cfg, text, at, model, stamps, {'kind': kind})}
+    patch = {'chat': reply_guard(store, make_rows(cfg, text, at, model, stamps, {'kind': kind}))}
     if evs:
         patch['events_add'], ev_rows = event_patch(store, cfg, evs, at, model)
         patch['chat'] += ev_rows
