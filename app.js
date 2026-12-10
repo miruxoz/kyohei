@@ -2584,7 +2584,12 @@
         var since = (S.chat.chat || []).filter(function (r) { return r.at > upto && (r.from === 'ai' || stripOOC(r.text) || r.img || r.stamp); }).length;
         var left = Math.max(0, +conf('memory_every') - since);
         var logs = (S.chat.memory_log || []).slice().reverse();
-        box.innerHTML = '<div class="box"><span class="box-t">지금 기억</span><div class="hint">' + esc(aiName()) + '이(가) 대화할 때 참고하는 기억이에요. 직접 고쳐도 돼요. 다음 정리까지 메시지 ' + left + '개.' +
+        box.innerHTML = '<div class="box"><span class="box-t">📌 절대 기억</span><div class="hint">기념일·생일·약속·좋아하는 것처럼 절대 잊으면 안 되는 걸 적어 두세요. ' + esc(aiName()) +
+            '이(가) 답장·선톡·편지·댓글·일기·피드를 쓸 때 매번 읽어요. 자동 정리가 절대 건드리지 않아요. (1000자까지)</div>' +
+            '<textarea class="in big" id="memfix-in" maxlength="1000" placeholder="예) 우리 사귄 날: 3월 14일&#10;세이 생일: 8월 2일&#10;세이는 오이를 싫어함">' + esc(S.chat.memory_fixed || '') + '</textarea>' +
+            '<div class="memfix-n hint" id="memfix-n"></div>' +
+            '<div class="btns"><button type="button" class="btn main" id="btn-memfix-save">절대 기억 저장</button></div></div>' +
+            '<div class="box"><span class="box-t">지금 기억</span><div class="hint">' + esc(aiName()) + '이(가) 대화할 때 참고하는 기억이에요. 직접 고쳐도 돼요. 다음 정리까지 메시지 ' + left + '개.' +
             (m.at ? '<br>마지막 정리: ' + dayLabel(m.at) + ' ' + timeLabel(m.at) + (m.edited ? ' · 직접 고침' : '') : '') + '</div>' +
             '<textarea class="in big" id="mem-in" placeholder="(아직 없음)">' + esc(m.summary || '') + '</textarea>' +
             '<div class="btns"><button type="button" class="btn main" id="btn-mem-save">기억 저장</button><button type="button" class="btn" id="btn-mem-run">' +
@@ -2593,6 +2598,15 @@
                 return '<details><summary>' + (x.at ? dayLabel(x.at) + ' ' + timeLabel(x.at) : '예전 기억') + '</summary><pre>' + esc(x.summary) + '</pre></details>';
             }).join('') : '<div class="hint">아직 없어요</div>') + '</div>';
         var ta = $('#mem-in'); autoGrow(ta); ta.oninput = function () { autoGrow(ta); };
+        var fx = $('#memfix-in'), fxn = function () { autoGrow(fx); $('#memfix-n').textContent = fx.value.length + ' / 1000자'; };
+        fxn(); fx.oninput = fxn;
+        $('#btn-memfix-save').onclick = async function () {
+            var v = fx.value.slice(0, 1000).trim();
+            try {
+                adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) { d.memory_fixed = v; }, '절대 기억 수정'));
+                toast('절대 기억을 저장했어요 📌');
+            } catch (e) { toast('저장 못 했어요: ' + errText(e), 3500); }
+        };
         $('#btn-mem-save').onclick = async function () {
             var v = ta.value;
             try {

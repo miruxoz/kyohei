@@ -433,8 +433,17 @@ def history_line(cfg, r):
     return t + (r.get('text') or '') + (f" [[해석: {r['tr']}]]" if r.get('tr') else '')
 
 
+def fixed_memory(store):
+    """📌 절대 기억: 세이가 직접 적는 칸. 기억 정리가 절대 안 건드림"""
+    return str(store.get('memory_fixed') or '').strip()[:1500]
+
+
 def memory(store):
-    return store['memory'].get('summary') or '(아직 없음)'
+    fx, sm = fixed_memory(store), store['memory'].get('summary') or ''
+    if not fx:
+        return sm or '(아직 없음)'
+    return (f"[📌 절대 기억 — 세이가 직접 적은 것. 언제나 사실로 여기고 절대 잊거나 어기지 마]\n{fx}\n\n"
+            f"[그 밖의 기억]\n{sm or '(아직 없음)'}")
 
 
 def row_text(r):
@@ -1639,7 +1648,9 @@ def make_memory(store, cfg, extra_chat=(), letter=None, force=False):
               f"{C(cfg, 'memory_chars')}자 안쪽으로 다시 정리해 줘.\n"
               f"- {u}에 대해 새로 알게 된 사실, 요즘 상태, 약속·앞으로 있을 일(날짜 포함), 둘 사이에 있었던 중요한 일 위주.\n"
               "- 오래되고 덜 중요한 건 과감히 빼. 기존 기억에 사람이 직접 고친 내용은 존중해.\n"
-              "- 짧은 문장 목록으로, 대화에 실제로 나온 것만. 지어내지 마.\n\n"
+              "- 짧은 문장 목록으로, 대화에 실제로 나온 것만. 지어내지 마.\n" +
+              (f"- 아래 '절대 기억'은 따로 늘 보관되니까 같은 내용은 다시 적지 마 (글자 수 아끼기). 절대 기억과 어긋나는 내용도 적지 마.\n\n"
+               f"# 절대 기억 (참고만 · 고치지 마)\n{fixed_memory(store)}\n\n" if fixed_memory(store) else "\n") +
               f"# 기존 기억\n{m.get('summary') or '(없음)'}\n\n# 새 대화\n{convo or '(없음)'}{lt}")
     try:
         summary, _ = gemini(models(cfg, 'light'), '너는 대화 기록을 간결하게 정리하는 비서야.', prompt, temperature=0.3, think_level='low')
