@@ -728,6 +728,7 @@
             if (S.lang === 'ja') cls += ' dual';
         } else inner = fmt(shown);
         if (opts && opts.tail) cls += ' tail';
+        if (r.re && rqInside(r)) { cls += ' has-rq'; inner = rqHTML(r, true) + '<span class="rq-sep"></span>' + inner; }     // 답장: 원래 메시지 + 흐린 줄 + 내 말 (한 말풍선)
         return '<div class="' + cls + '" data-id="' + esc(r.id) + '">' + (r.fav ? '<span class="fav">♥</span>' : '') + inner + '</div>';
     }
 
@@ -741,10 +742,11 @@
         return t.replace(/\s+/g, ' ').slice(0, 60) || '…';
     }
     function rqName(o) { return !o ? '' : o.from === 'ai' ? aiName() : userName(); }
-    function rqHTML(r) {
-        if (!r.re) return '';
+    function rqInside(r) { return !r.stamp && !r.img && !(r.from === 'ai' && PHOTO_RE.test(String(r.text || '').trim())) && !(r.from === 'me' && !stripOOC(String(r.text || ''))); }
+    function rqHTML(r, inside) {
+        if (!r.re || (!inside && rqInside(r))) return '';
         var o = findRow(r.re);
-        return '<button type="button" class="rq" data-rq="' + esc(r.re) + '"><b>' + esc(o ? rqName(o) + '에게 답장' : '답장') + '</b><span>' + esc(rqText(o)) + '</span></button>';
+        return '<button type="button" class="rq' + (inside ? ' in' : '') + '" data-rq="' + esc(r.re) + '"><b>' + esc(o ? rqName(o) + '에게 답장' : '답장') + '</b><span>' + esc(rqText(o)) + '</span></button>';
     }
     function setReply(id) {
         var o = findRow(id); if (!o || o._pending) return;

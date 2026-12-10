@@ -901,3 +901,7 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .rb-b b { font-weight: 700; }
 .rb-b span { color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rb-x { flex: none; width: 26px; height: 26px; border-radius: 50%; color: var(--sub); font-size: 13px; }
+.rq.in { display: flex; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; color: inherit; font-size: 12.5px; max-width: 100%; }
+.rq.in b { color: inherit; opacity: .75; }
+.rq.in span { opacity: .62; }
+.rq-sep { display: block; height: 1px; margin: 6px 0 5px; background: currentColor; opacity: .18; }
