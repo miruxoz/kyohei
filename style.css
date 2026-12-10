@@ -682,3 +682,15 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 /* 노트 안 메모 | 일기 */
 .note-tabs { margin: 2px 0 12px; }
 .diary-paper .pd { text-align: left; }
+
+/* 댓글 스탬프 */
+.reply-box .cm-st { flex: none; width: 40px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--sheetSub, inherit); }
+.reply-box .cm-st .i { width: 24px; height: 24px; }
+.cm-pend { position: relative; width: 112px; height: 112px; margin: 12px 0 -6px auto; padding: 6px; border-radius: 16px; background: var(--fill); }
+.cm-pend .pv { width: 100%; height: 100%; object-fit: contain; }
+.cm-pend .pv-x { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,.35); color: #fff; font-size: 12px; }
+.ncm-st { margin-top: 4px; }
+.ncm-st .cm-stamp { display: block; width: 110px; height: 110px; object-fit: contain; -webkit-user-drag: none; }
+.sheet .cmp { height: min(56vh, 420px); display: flex; flex-direction: column; padding: 8px 4px calc(var(--safe-b) + 8px); }
+.sheet .cmp .sp-tabs button { width: 42px; padding: 0; text-align: center; }
+.sheet .cmp .sp-grid button { width: auto; padding: 6px; text-align: center; }

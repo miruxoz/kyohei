@@ -473,6 +473,51 @@
         send('', null, { path: it.path, mime: it.mime, mean: it.mean }).catch(function () {});
     }
 
+    // ---------------------------------------------------------------- 댓글 스탬프 (노트 · 일기 · 오늘의 질문 · 편지 답장)
+    //   댓글 = { id, from, text, at, stamp?: { path, mime, mean } } — 글만, 스탬프만, 둘 다 가능
+    var cmStamp = null;                 // 고른 스탬프 { key, it } (보내기 전)
+    function cmCtx(id) { return id + ':' + ({ 'note-in': S.noteOpen, 'diary-in': S.diaryOpen, 'qa-cm': S.qnaOpen, 'reply-in': S.letterOpen }[id] || ''); }
+    function replyBox(id, ph, btn) {
+        return '<div class="cm-pend hidden" data-for="' + id + '"></div><div class="reply-box">' +
+            (stampPacks('me').length ? '<button type="button" class="cm-st" data-cmst="' + id + '" aria-label="스탬프">' + ico('stamps') + '</button>' : '') +
+            '<textarea class="in" id="' + id + '" rows="2" placeholder="' + esc(ph) + '"></textarea><button type="button" class="btn main" ' + btn + '>보내기</button></div>';
+    }
+    function cmStampHTML(c) { return c.stamp ? '<div class="ncm-st">' + stampImg(c.stamp, 'cm-stamp') + '</div>' : ''; }
+    function cmText(c, html) { return c.text ? '<div class="ncm-t">' + html + '</div>' : ''; }
+    function cmPendShow() {
+        $$('.cm-pend').forEach(function (el) {
+            var on = cmStamp && cmStamp.key === cmCtx(el.dataset.for);
+            el.classList.toggle('hidden', !on);
+            el.innerHTML = on ? stampImg(cmStamp.it, 'pv') + '<button type="button" class="pv-x" aria-label="빼기">✕</button>' : '';
+            if (on) loadStamps(el);
+        });
+    }
+    function cmTake(id) { var it = cmStamp && cmStamp.key === cmCtx(id) ? cmStamp.it : null; return it ? { path: it.path, mime: it.mime, mean: it.mean } : null; }
+    function cmPicker(id) {
+        var sh = $('#sheet'), tab = stampTab(), key = cmCtx(id);
+        if (!tab) { toast('설정 → 스탬프에서 올려 주세요'); return; }
+        var draw = function () {
+            sh.innerHTML = '<div class="sh cmp"><div class="sp-tabs">' + stampPacks('me').map(function (p) {
+                return '<button type="button" data-sptab="' + esc(p.id) + '" class="' + (p.id === tab.id ? 'on' : '') + '" aria-label="' + esc(p.name) + '">' + (p.items[0] ? stampImg(p.items[0]) : esc(p.name.slice(0, 2))) + '</button>';
+            }).join('') + '</div><div class="sp-grid">' + (tab.items.length ? tab.items.map(function (it) {
+                return '<button type="button" data-st="' + esc(it.id) + '">' + stampImg(it) + '</button>';
+            }).join('') : '<div class="empty">이 묶음은 비어 있어요</div>') + '</div></div>';
+            loadStamps(sh);
+        };
+        draw(); sh.classList.remove('hidden');
+        sh.onclick = function (e) {
+            var t = e.target.closest('[data-sptab]');
+            if (t) { tab = findPack(t.dataset.sptab) || tab; localStorage.setItem('stamp_tab', tab.id); draw(); return; }
+            var b = e.target.closest('[data-st]');
+            if (b) {
+                var it = tab.items.filter(function (x) { return x.id === b.dataset.st; })[0];
+                if (it) { cmStamp = { key: key, it: it }; cmPendShow(); }
+                sh.classList.add('hidden'); return;
+            }
+            if (e.target === sh) sh.classList.add('hidden');
+        };
+    }
+
     // ---------------------------------------------------------------- 설정 → 스탬프
     var stampOpen = null;
     function pickFiles(input, how, target) {
@@ -1095,14 +1140,14 @@
             (n.img ? '<span class="pic loading note-pic"><img alt="노트 사진" data-src="' + esc(n.img) + '"></span>' : '') +
             '<div class="note-b">' + fmt(n.body || '') + '</div></article>' +
             '<div class="note-cms">' + cms.map(function (c) {
-                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(noteWho(c.from)) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div><div class="ncm-t">' + fmt(c.text || '') + '</div></div>';
+                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(noteWho(c.from)) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div>' + cmText(c, fmt(c.text || '')) + cmStampHTML(c) + '</div>';
             }).join('') + '</div>';
         if (busy) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> ' + esc(shortAi()) + ' 댓글 쓰는 중…</div>';
         else if (aiN >= +conf('max_note_replies')) html += '<div class="thread-end">이 노트의 댓글은 여기까지예요</div>';
         else if (cms.length && cms[cms.length - 1].from === 'me') html += '<div class="btns"><button type="button" class="btn small" data-nask>↻ 댓글 다시 요청</button></div>';
-        else html += '<div class="reply-box"><textarea class="in" id="note-in" rows="2" placeholder="댓글 쓰기"></textarea><button type="button" class="btn main" data-ncm>보내기</button></div>';
+        else html += replyBox('note-in', '댓글 쓰기', 'data-ncm');
         list.innerHTML = html;
-        loadPics(list);
+        loadPics(list); loadStamps(list); cmPendShow();
         var ta = $('#note-in'); if (ta) ta.addEventListener('input', function () { autoGrow(ta); });
     }
     // 쿄헤이 일기 (chat.json 의 diary = { 날짜: { body, at, comments } }) — '잘게' 뒤나 새벽 2시에 하루 한 번 씀. 자막 전환대로 보임
@@ -1132,14 +1177,14 @@
         $('.title', o).textContent = diaryTitle(S.diaryOpen);
         var html = '<article class="paper diary-paper"><div class="pd">' + esc(shortAi()) + '의 일기 · ' + esc(timeLabel(e.at)) + '</div>' + letterHTML(e.body || '') + '</article>' +
             '<div class="note-cms">' + cms.map(function (c) {
-                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(noteWho(c.from)) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div><div class="ncm-t">' +
-                    (c.from === 'ai' ? letterHTML(c.text || '') : fmt(c.text || '')) + '</div></div>';
+                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(noteWho(c.from)) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div>' +
+                    cmText(c, c.from === 'ai' ? letterHTML(c.text || '') : fmt(c.text || '')) + cmStampHTML(c) + '</div>';
             }).join('') + '</div>';
         if (busy) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> ' + esc(shortAi()) + ' 댓글 쓰는 중…</div>';
         else if (aiN >= +conf('max_note_replies')) html += '<div class="thread-end">이 일기의 댓글은 여기까지예요</div>';
         else if (cms.length && cms[cms.length - 1].from === 'me') html += '<div class="btns"><button type="button" class="btn small" data-dask>↻ 댓글 다시 요청</button></div>';
-        else html += '<div class="reply-box"><textarea class="in" id="diary-in" rows="2" placeholder="몰래 댓글 달기"></textarea><button type="button" class="btn main" data-dcm>보내기</button></div>';
-        list.innerHTML = html;
+        else html += replyBox('diary-in', '몰래 댓글 달기', 'data-dcm');
+        list.innerHTML = html; loadStamps(list); cmPendShow();
         var ta = $('#diary-in'); if (ta) ta.addEventListener('input', function () { autoGrow(ta); });
     }
     async function askDiary(day) {
@@ -1154,8 +1199,8 @@
         delete S.diaryBusy[day]; renderNotes(); clearNotices();
     }
     async function sendDiaryComment(day) {
-        var ta = $('#diary-in'), text = ta ? ta.value.trim() : ''; if (!text || !day) return;
-        var item = { id: uid('c'), from: 'me', text: text, at: stamp() };
+        var ta = $('#diary-in'), text = ta ? ta.value.trim() : '', st = cmTake('diary-in'); if ((!text && !st) || !day) return;
+        var item = { id: uid('c'), from: 'me', text: text, at: stamp() }; if (st) item.stamp = st;
         $('[data-dcm]').disabled = true;
         try {
             adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
@@ -1163,7 +1208,7 @@
                 x.comments = x.comments || []; if (!x.comments.some(function (c) { return c.id === item.id; })) x.comments.push(item);
             }, '일기 댓글'));
         } catch (err) { toast(errText(err)); renderNotes(); return; }
-        askDiary(day);
+        cmStamp = null; askDiary(day);
     }
     function noteClick(e) {
         var tb = e.target.closest('[data-ntab]'); if (tb) { if (S.noteTab !== tb.dataset.ntab) { S.noteTab = tb.dataset.ntab; renderNotes(); } return; }
@@ -1229,8 +1274,8 @@
         delete S.noteBusy[id]; renderNotes(); clearNotices();
     }
     async function sendNoteComment(id) {
-        var ta = $('#note-in'), text = ta ? ta.value.trim() : ''; if (!text || !id) return;
-        var item = { id: uid('c'), from: 'me', text: text, at: stamp() };
+        var ta = $('#note-in'), text = ta ? ta.value.trim() : '', st = cmTake('note-in'); if ((!text && !st) || !id) return;
+        var item = { id: uid('c'), from: 'me', text: text, at: stamp() }; if (st) item.stamp = st;
         $('[data-ncm]').disabled = true;
         try {
             adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
@@ -1239,7 +1284,7 @@
                 n.upd = item.at;
             }, '노트 댓글'));
         } catch (e) { toast(errText(e)); renderNotes(); return; }
-        askNote(id);
+        cmStamp = null; askNote(id);
     }
     function noteMenu(id) {
         var n = noteById(id); if (!n) return;
@@ -1329,14 +1374,14 @@
         $('.title', o).textContent = qnaLabel(x);
         var html = '<section class="qa-card"><small class="qa-n">' + esc(dayLabel(x.day)) + '</small><h3>' + esc(x.q) + '</h3>' + qnaAnswers(x) + '</section>' +
             '<div class="note-cms">' + cms.map(function (c) {
-                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(c.from === 'ai' ? shortAi() : userName()) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div><div class="ncm-t">' +
-                    (c.from === 'ai' ? letterHTML(c.text || '') : fmt(c.text || '')) + '</div></div>';
+                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(c.from === 'ai' ? shortAi() : userName()) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div>' +
+                    cmText(c, c.from === 'ai' ? letterHTML(c.text || '') : fmt(c.text || '')) + cmStampHTML(c) + '</div>';
             }).join('') + '</div>';
         if (busy) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> ' + esc(shortAi()) + ' 댓글 쓰는 중…</div>';
         else if (aiN >= +conf('max_note_replies')) html += '<div class="thread-end">이 질문의 댓글은 여기까지예요</div>';
         else if (cms.length && cms[cms.length - 1].from === 'me') html += '<div class="btns"><button type="button" class="btn small" data-qask="' + x.day + '">↻ 댓글 다시 요청</button></div>';
-        else html += '<div class="reply-box"><textarea class="in" id="qa-cm" rows="2" placeholder="댓글 쓰기"></textarea><button type="button" class="btn main" data-qcm>보내기</button></div>';
-        list.innerHTML = html;
+        else html += replyBox('qa-cm', '댓글 쓰기', 'data-qcm');
+        list.innerHTML = html; loadStamps(list); cmPendShow();
         var ta = $('#qa-cm'); if (ta) ta.addEventListener('input', function () { autoGrow(ta); });
     }
     function qnaClick(e) {
@@ -1382,8 +1427,8 @@
         delete S.qnaBusy[day]; renderQna(); clearNotices();
     }
     async function qnaComment(day) {
-        var ta = $('#qa-cm'), text = ta ? ta.value.trim() : ''; if (!text || !day) return;
-        var item = { id: uid('c'), from: 'me', text: text, at: stamp() };
+        var ta = $('#qa-cm'), text = ta ? ta.value.trim() : '', st = cmTake('qa-cm'); if ((!text && !st) || !day) return;
+        var item = { id: uid('c'), from: 'me', text: text, at: stamp() }; if (st) item.stamp = st;
         $('[data-qcm]').disabled = true;
         try {
             adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
@@ -1391,7 +1436,7 @@
                 en.comments = en.comments || []; if (!en.comments.some(function (c) { return c.id === item.id; })) en.comments.push(item);
             }, '오늘의 질문 댓글'));
         } catch (err) { toast(errText(err)); renderQna(); return; }
-        askQna(day);
+        cmStamp = null; askQna(day);
     }
 
     // ---------------------------------------------------------------- 캘린더
@@ -1622,21 +1667,24 @@
         var reps = lt.replies || [], aiReps = reps.filter(function (r) { return r.from === 'ai'; }).length;
         var html = '<div class="paper" data-paper="' + esc(day) + '"><div class="pd">' + dayLabel(day) + '</div>' + letterHTML(lt.body) +
             '<div class="ps">— ' + esc(aiName()) + '</div></div><div class="thread">' +
-            rowsHTML(reps.map(function (r) {
-                var o = Object.assign({}, r, { at: r.at || stamp() }), ps = r.from === 'ai' ? splitTr(r.text) : [];
+            rowsHTML([].concat.apply([], reps.map(function (r) {
+                var o = Object.assign({}, r, { at: r.at || stamp() }), ps = r.from === 'ai' ? splitTr(r.text || '') : [];
+                delete o.stamp;
                 if (ps.some(function (p) { return p.ko != null; })) {          // 답글 속 해석 → 채팅처럼 자막
                     o.text = ps.map(function (p) { return p.ja; }).join('\n');
                     o.tr = ps.map(function (p) { return p.ko != null ? p.ko : p.ja; }).join('\n');
                 }
-                return o;
-            }), { noDays: true, noRead: true }) + '</div>';
+                var out = (r.text || '').trim() ? [o] : [];                   // 글 + 스탬프 → 말풍선 두 개
+                if (r.stamp) out.push({ id: r.id + '_st', from: r.from, text: '', at: o.at, stamp: r.stamp });
+                return out;
+            })), { noDays: true, noRead: true }) + '</div>';
         if (S.letterBusy[day] === 'reply') html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> 답글 쓰는 중…</div>';
         else if (S.letterBusy[day] === 'writing') html += '<div class="wait">편지 다시 쓰는 중…</div>';
         else if (aiReps >= +conf('max_letter_replies')) html += '<div class="thread-end">이 편지의 답글은 여기까지예요</div>';
         else if (reps.length && reps[reps.length - 1].from === 'me') html += '<div class="btns"><button type="button" class="btn small" id="btn-reask">↻ 답글 다시 요청</button></div>';
-        else html += '<div class="reply-box"><textarea class="in" id="reply-in" rows="2" placeholder="답장 쓰기"></textarea><button type="button" class="btn main" id="btn-reply">보내기</button></div>';
+        else html += replyBox('reply-in', '답장 쓰기', 'id="btn-reply"');
         view.innerHTML = html;
-        loadPics(view);
+        loadPics(view); loadStamps(view); cmPendShow();
         var ta = $('#reply-in'); if (ta) ta.addEventListener('input', function () { autoGrow(ta); });
     }
     async function askLetter(day, force) {
@@ -1660,8 +1708,8 @@
         delete S.letterBusy[day]; renderLetters(); clearNotices();
     }
     async function sendReply(day) {
-        var ta = $('#reply-in'), text = ta.value.trim(); if (!text) return;
-        var item = { id: uid('r'), from: 'me', text: text, at: stamp() };
+        var ta = $('#reply-in'), text = ta.value.trim(), st = cmTake('reply-in'); if (!text && !st) return;
+        var item = { id: uid('r'), from: 'me', text: text, at: stamp() }; if (st) item.stamp = st;
         $('#btn-reply').disabled = true;
         try {
             var d = await Core.modifyJSON(CHAT, EMPTY(), function (d) {
@@ -1670,7 +1718,7 @@
             }, '편지 답장');
             adopt(d);
         } catch (e) { toast(errText(e)); renderLetter(); return; }
-        askReply(day);
+        cmStamp = null; askReply(day);
     }
     function letterMenu(day) {
         var lt = S.chat.letters[day]; if (!lt) return;
@@ -2877,6 +2925,13 @@
             else { S.setPage = k === 'settings' ? null : k; stampOpen = null; go('settings'); renderSettings(); }
         };
         $('#who').onclick = function () { S.setPage = 'profile'; go('settings'); };
+
+        // 댓글 스탬프: 고르기 · 빼기 · 다시 재생
+        document.addEventListener('click', function (e) {
+            var b = e.target.closest('[data-cmst]'); if (b) { cmPicker(b.dataset.cmst); return; }
+            if (e.target.closest('.cm-pend .pv-x')) { cmStamp = null; cmPendShow(); return; }
+            var st = e.target.closest('img.cm-stamp[src], .cm-pend img[src], #letter-view img.stamp-img[src]'); if (st) replayStamp(st);
+        });
 
         // 편지
         $('#letters').addEventListener('click', function (e) {
