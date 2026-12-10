@@ -938,6 +938,44 @@ def sleep_until(at):
     return wake if t.hour < WAKE else wake + timedelta(days=1)
 
 
+def side_ctx(store, cfg, since, n=8):
+    """채팅 말고 다른 곳(노트·일기·오늘의 질문·편지)에서 마지막 채팅 뒤로 오간 것. 선톡 대기 시간엔 안 침"""
+    got = []
+
+    def add(at, where, c):
+        if not at or at <= since:
+            return
+        t = TR_MARK.sub('', str(c.get('text') or '')).strip()
+        if c.get('stamp'):
+            t = (t + ' ' if t else '') + f"(스탬프: {c['stamp'].get('mean') or '?'})"
+        if t:
+            got.append((at, f"[{where}] {who(cfg, c)}: {clip(t, 160)}"))
+    for nt in store.get('notes') or []:
+        w = f"노트 '{nt.get('title') or '제목 없음'}'"
+        if nt.get('from') == 'me':
+            add(nt.get('at'), w, {'from': 'me', 'text': '새 노트를 씀 — ' + (nt.get('body') or '')})
+        for c in nt.get('comments') or []:
+            add(c.get('at'), w + ' 댓글', c)
+    for d, e in (store.get('diary') or {}).items():
+        for c in e.get('comments') or []:
+            add(c.get('at'), f'{date_label(d)} 네 일기 댓글', c)
+    for d, e in (store.get('qna') or {}).items():
+        w = f"오늘의 질문 '{e.get('q') or ''}'"
+        if e.get('me'):
+            add(e['me'].get('at'), w + ' 답', dict(e['me'], **{'from': 'me'}))
+        for c in e.get('comments') or []:
+            add(c.get('at'), w + ' 댓글', c)
+    for d, lt in (store.get('letters') or {}).items():
+        for r in lt.get('replies') or []:
+            add(r.get('at'), f'{date_label(d)} 편지 답장', r)
+    got.sort()
+    return '\n'.join(x for _, x in got[-n:])
+
+
+SIDE_RULE = ('- 위 "채팅 말고 다른 곳"에 {user}이(가) 남긴 게 있으면, 그걸 봤다는 듯 자연스럽게 이어서 말해도 좋아 '
+             '(예: 아까 질문에 단 댓글 봤어 ㅋㅋ). 재촉할 때라면 거기엔 쓰면서 채팅 답은 안 해 준다고 귀엽게 투정 부려도 돼.\n')
+
+
 def make_nudge(store, cfg, force=False):
     t = now()
     rows = store['view']
@@ -986,6 +1024,7 @@ def make_nudge(store, cfg, force=False):
     u = C(cfg, 'user_name')
     stamps = ai_stamps()
     hours = max(1, int((t - datetime.fromisoformat(last['at'])).total_seconds() // 3600))
+    side = side_ctx(store, cfg, last['at'])
     if kind == 'morning':
         what = ("아침 인사를 네가 먼저 보내. 막 일어났거나 아침 준비·아침 훈련 가는 길처럼 지금 시각에 네가 하고 있을 법한 느낌으로.\n"
                 "- 어젯밤 마지막 대화를 자연스럽게 이어 가도 좋아 (예: 잘 잤어? 꿈에 나 나왔어? 같은 것).\n"
@@ -1005,8 +1044,9 @@ def make_nudge(store, cfg, force=False):
               f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
               f"# 노트장\n{notes_ctx(store, cfg)}\n\n"
               f"# 일정 (오늘부터 2주 · 오늘이나 내일 일정이 있으면 그 얘기도 좋아)\n{events_ctx(store, cfg)}\n\n"
-              f"# 대화 (마지막이 가장 최근)\n{history(store, cfg)}\n\n"
-              f"# 이번에 보낼 것\n{names(cfg, what)}\n\n"
+              f"# 대화 (마지막이 가장 최근)\n{history(store, cfg)}\n\n" +
+              (f"# 채팅 말고 다른 곳에서 (마지막 대화 뒤로)\n{side}\n\n" if side else '') +
+              f"# 이번에 보낼 것\n{names(cfg, what)}\n" + (names(cfg, SIDE_RULE) if side else '') + "\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
               f"{tr_rule(cfg)}\n"
