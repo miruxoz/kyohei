@@ -18,11 +18,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'chat = 답장 · letter = 오늘 편지 · reply = 편지 답글 · memory = 기억 다시 정리 · nudge = 선톡 (force 켜면 조건 무시하고 바로) · note = 노트 댓글 · qna = 오늘의 질문 답·댓글 · diary = 쿄헤이 일기 (날짜 넣으면 그 일기 댓글에 답댓)'
+        description: 'chat = 답장 · letter = 오늘 편지 · reply = 편지 답글 · memory = 기억 다시 정리 · nudge = 선톡 (force 켜면 조건 무시하고 바로) · note = 노트 댓글 · qna = 오늘의 질문 답·댓글 · diary = 쿄헤이 일기 (날짜 넣으면 그 일기 댓글에 답댓) · feed = 피드 (비우면 새 글들 · 글 번호 넣으면 그 글에 반응)'
         required: true
         default: chat
         type: choice
-        options: [chat, letter, reply, memory, nudge, note, qna, diary]
+        options: [chat, letter, reply, memory, nudge, note, qna, diary, feed]
       date:
         description: '편지 날짜 YYYY-MM-DD (비우면 오늘) · note 일 땐 노트 번호 · qna 일 땐 질문 날짜'
         required: false

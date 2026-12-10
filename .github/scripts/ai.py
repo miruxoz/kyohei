@@ -393,6 +393,7 @@ def load_store():
     s.setdefault('events', [])
     s.setdefault('qna', {})
     s.setdefault('diary', {})
+    s.setdefault('feed', {'profiles': {}, 'posts': []})
     s.setdefault('memory', {'summary': '', 'upto': ''})
     OOC[:] = [m.strip() for r in s['chat'] if r.get('from') == 'me'
               for m in OOC_RE.findall(str(r.get('text') or '')) if m.strip()]
@@ -880,14 +881,17 @@ def make_chat(store, cfg):
         return None
     imgs = new_photos(store, {r['id'] for r in pending})
     stamps = ai_stamps()
+    feed = feed_ctx(store, cfg)
     u = C(cfg, 'user_name')
     prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. {u}이(가) 메시지를 보냈어. 이어서 답장해.\n\n") +
               f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
               f"# 최근 편지\n{clip((store['letters'].get(max(store['letters'] or [''])) or {}).get('body'), 400) or '(없음)'}\n\n"
               f"# 노트장\n{notes_ctx(store, cfg)}\n\n"
-              f"# 일정 (오늘부터 2주)\n{events_ctx(store, cfg)}\n\n"
+              f"# 일정 (오늘부터 2주)\n{events_ctx(store, cfg)}\n\n" +
+              (f"# 피드 (너희 SNS · 최근 하루)\n{feed}\n\n" if feed else '') +
               f"# 대화 (마지막이 방금 온 메시지)\n{history(store, cfg)}\n\n"
-              f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
+              f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n" +
+              (names(cfg, FEED_SIDE) if feed else '') +
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
               f"{tr_rule(cfg)}\n"
               f"{kao_rule(store)}"
@@ -1041,6 +1045,7 @@ def make_nudge(store, cfg, force=False):
     stamps = ai_stamps()
     hours = max(1, int((t - datetime.fromisoformat(last['at'])).total_seconds() // 3600))
     side = side_ctx(store, cfg, last['at'])
+    feed = feed_ctx(store, cfg)
     if kind == 'morning':
         what = ("아침 인사를 네가 먼저 보내. 막 일어났거나 아침 준비·아침 훈련 가는 길처럼 지금 시각에 네가 하고 있을 법한 느낌으로.\n"
                 "- 어젯밤 마지막 대화를 자연스럽게 이어 가도 좋아 (예: 잘 잤어? 꿈에 나 나왔어? 같은 것).\n"
@@ -1062,7 +1067,8 @@ def make_nudge(store, cfg, force=False):
               f"# 일정 (오늘부터 2주 · 오늘이나 내일 일정이 있으면 그 얘기도 좋아)\n{events_ctx(store, cfg)}\n\n"
               f"# 대화 (마지막이 가장 최근)\n{history(store, cfg)}\n\n" +
               (f"# 채팅 말고 다른 곳에서 (마지막 대화 뒤로)\n{side}\n\n" if side else '') +
-              f"# 이번에 보낼 것\n{names(cfg, what)}\n" + (names(cfg, SIDE_RULE) if side else '') + "\n"
+              (f"# 피드 (너희 SNS · 최근 하루)\n{feed}\n\n" if feed else '') +
+              f"# 이번에 보낼 것\n{names(cfg, what)}\n" + (names(cfg, SIDE_RULE) if side else '') + (names(cfg, FEED_SIDE) if feed else '') + "\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
               f"{tr_rule(cfg)}\n"
@@ -1282,6 +1288,323 @@ def make_diary(store, cfg, day):
     return {'diary': {'day': day, 'body': body, 'at': stamp(), 'model': model}} if body else None
 
 
+# ---------------------------------------------------------------- 피드 (chat.json 의 feed = { profiles, posts, ticks })
+#   계정: kmain = 쿄헤이 본계(공개) · ksub = 쿄헤이 뒷계(잠금, 세이·선수들만) · me = 세이 · 선수 = 설정 → 등장인물 카드 id · fan = 이름 없는 팬
+#   글 = { id, acc, text(일본어), tr(한국어), photo?, at, reply_to? | quote? | rt?, fan_name?, fan: {likes, rts}?, likes: {계정: 시각} }
+FEED_KEEP_DAYS = 120
+FEED_MAX = 800
+FEED_TICKS = 3                         # 하루에 피드가 저절로 움직이는 횟수 (선톡 예약 실행 때 같이)
+FEED_HOURS = (9, 24)
+FEED_GAP = timedelta(hours=3, minutes=30)
+FEED_AI_DAY = 3                        # 쿄헤이 새 글 하루 최대 (본계 + 뒷계)
+
+
+def cast_list(cfg):
+    return [c for c in (cfg.get('cast') or []) if isinstance(c, dict) and c.get('id') and (c.get('name') or c.get('ja'))]
+
+
+def feed_of(store):
+    f = store.get('feed') or {}
+    f.setdefault('posts', [])
+    f.setdefault('profiles', {})
+    return f
+
+
+def acc_label(cfg, acc, p=None):
+    u = C(cfg, 'user_name')
+    if acc == 'kmain':
+        return '쿄헤이 본계(공개)'
+    if acc == 'ksub':
+        return '쿄헤이 뒷계(잠금)'
+    if acc == 'me':
+        return u
+    if acc == 'fan':
+        return '팬 ' + str((p or {}).get('fan_name') or '')
+    c = next((x for x in cast_list(cfg) if x['id'] == acc), None)
+    return (c.get('name') or c.get('ja')) if c else acc
+
+
+def feed_root(posts, p):
+    seen = set()
+    while p and p.get('reply_to') and p['id'] not in seen:
+        seen.add(p['id'])
+        p = next((x for x in posts if x['id'] == p['reply_to']), None) or p
+        if p.get('id') in seen:
+            break
+    return p
+
+
+def feed_public(posts, p):
+    """팬이 볼 수 있는 글인가 (쿄헤이 본계 · 선수 계정 글과 그 답글)"""
+    r = feed_root(posts, p) or p
+    return r.get('acc') not in ('ksub', 'me')
+
+
+def cast_cards(cfg):
+    out = []
+    for c in cast_list(cfg):
+        bits = [f"id: {c['id']}", f"이름: {c.get('name') or ''}" + (f" ({c['ja']})" if c.get('ja') else '')]
+        for k, lab in (('rel', '쿄헤이와'), ('persona', '성격'), ('speech', '말투'), ('examples', '예시 대사')):
+            if str(c.get(k) or '').strip():
+                bits.append(f"{lab}: {clip(str(c[k]).strip(), 400)}")
+        out.append('- ' + ' | '.join(bits))
+    return '\n'.join(out) or '(아직 없음 — 선수는 등장시키지 마)'
+
+
+def feed_lines(store, cfg, posts, n=30):
+    """최근 피드를 #번호 와 함께 (AI 가 '어느 글에' 를 번호로 고르게)"""
+    allp = feed_of(store)['posts']
+    shown = [p for p in posts if not p.get('rt')][-n:]
+    refs, out = {}, []
+    for i, p in enumerate(shown, 1):
+        refs[f'#{i}'] = p['id']
+    back = {v: k for k, v in refs.items()}
+    for p in shown:
+        t = datetime.fromisoformat(p['at'])
+        head = f"{back[p['id']]} {t.strftime('%m/%d %H:%M')} [{acc_label(cfg, p['acc'], p)}]"
+        if p.get('reply_to'):
+            head += f" → {back.get(p['reply_to'], '(예전 글)')}에 답글"
+        if p.get('quote'):
+            head += f" → {back.get(p['quote'], '(예전 글)')} 인용"
+        body = clip(str(p.get('text') or ''), 160) + (f" (사진: {p['photo']})" if p.get('photo') else '') + (' (사진)' if p.get('img') else '')
+        likes = [acc_label(cfg, a) for a in (p.get('likes') or {}) if a != 'fan']
+        rts = [acc_label(cfg, x['acc']) for x in allp if x.get('rt') == p['id']]
+        tail = (f" ♡{', '.join(likes)}" if likes else '') + (f" 🔁{', '.join(rts)}" if rts else '')
+        out.append(f"{head}: {body}{tail}")
+    return '\n'.join(out) or '(아직 글 없음)', refs
+
+
+FEED_RULE = '''# 계정과 규칙
+- kmain = {ai} 본계. 프로 선수로서 팬들도 보는 공개 계정. 경기·훈련·팀·밥·일상, 팬에게 인사 같은 글. {user} 얘기나 연애 티는 절대 내지 마 (팬들은 아직 몰라).
+- ksub = {ai} 뒷계. 잠금 계정이라 {user}와 선수들(등장인물)만 봐. 속마음, {user} 얘기, 투정, 혼잣말 다 돼. {user}에게 답글은 무조건 ksub 로.
+- 선수들 계정(등장인물 id)도 공개 계정이야. 거기서도 {user}와 {ai}의 연애 얘기는 하지 마. 놀리는 건 ksub 글의 답글에서만.
+- me = {user}. {user}의 글이나 행동은 절대 지어내지 마.
+- fan = 이름 없는 팬. 공개 글(kmain·선수 글)에만 답글을 달 수 있어. ksub·{user} 글엔 못 달아. name 에 일본 팬다운 닉네임.
+- 등장인물 카드에 없는 사람은 이름을 붙여서 지어내지 마. 선수들은 카드의 성격·말투를 꼭 지켜.
+- 글은 짧게 (1~3문장, 140자 이내). 실제 SNS처럼 자연스럽게. 해시태그는 가끔만.
+- text 는 일본어. tr 은 그 글의 자연스러운 한국어 (번역투 말고 그 사람 말투를 살려서, 이모지·카오모지는 그대로).
+- 사진 글은 아주 가끔만: "photo" 에 무슨 사진인지 한국어로 짧게.
+
+# 쓰는 형식
+JSON 배열 하나만 써. 다른 말은 쓰지 마. 항목마다 do 는 post · reply · quote · rt · like 중 하나.
+[
+ {{"do":"post","who":"kmain","text":"…","tr":"…","photo":"(선택)"}},
+ {{"do":"reply","who":"선수id","to":"#3","text":"…","tr":"…"}},
+ {{"do":"reply","who":"fan","name":"닉네임","to":"new1","text":"…","tr":"…"}},
+ {{"do":"quote","who":"ksub","to":"#5","text":"…","tr":"…"}},
+ {{"do":"rt","who":"선수id","to":"new1"}},
+ {{"do":"like","who":"ksub","to":"#2"}}
+]
+- to 는 위 피드의 #번호, 또는 이번에 새로 쓴 post 의 순서(new1, new2 …).
+'''
+
+
+def feed_ask(store, cfg, what, kind):
+    posts = feed_of(store)['posts']
+    lines, refs = feed_lines(store, cfg, posts)
+    t = now()
+    u = C(cfg, 'user_name')
+    prompt = (f"지금은 {date_label(t.strftime('%Y-%m-%d'))} {t.strftime('%H:%M')}. 너는 SNS 피드 속 사람들을 연기해. "
+              f"{C(cfg, 'ai_name')} 캐릭터는 위 설정 그대로야.\n\n"
+              f"# 기억\n{memory(store)}\n\n"
+              f"# 일정 (오늘부터 2주)\n{events_ctx(store, cfg)}\n\n"
+              f"# 최근 채팅 (참고만 — 피드엔 이 대화를 그대로 옮기지 마)\n{history(store, cfg, n=16) or '(없음)'}\n\n"
+              f"# 등장인물 (선수들)\n{cast_cards(cfg)}\n\n"
+              f"# 지금까지 피드 (마지막이 가장 최근)\n{lines}\n\n"
+              + names(cfg, FEED_RULE).format() +
+              f"\n# 이번에 할 것\n{names(cfg, what)}\n" + kao_rule(store))
+    text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, max_tokens=6144,
+                         temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
+    return feed_build(store, cfg, text, refs, model, kind)
+
+
+def feed_json(text):
+    a, b = text.find('['), text.rfind(']')
+    if a < 0 or b <= a:
+        return []
+    raw = text[a:b + 1]
+    for s in (raw, re.sub(r',\s*([\]}])', r'\1', raw)):
+        try:
+            v = json.loads(s)
+            return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+        except ValueError:
+            continue
+    return []
+
+
+def fan_base(acc):
+    if acc == 'kmain':
+        return {'likes': random.randint(1200, 7000), 'rts': random.randint(80, 700)}
+    return {'likes': random.randint(250, 2600), 'rts': random.randint(15, 260)}
+
+
+def feed_build(store, cfg, text, refs, model, kind):
+    """AI 가 쓴 JSON → 피드 패치. 규칙에 어긋나는 건 고치거나 버림"""
+    posts = feed_of(store)['posts']
+    byid = {p['id']: p for p in posts}
+    cast = {c['id'] for c in cast_list(cfg)}
+    ok_who = {'kmain', 'ksub', 'fan'} | cast
+    at = stamp()
+    add, likes, new = [], [], []
+
+    def target(to):
+        to = str(to or '').strip()
+        if to in refs:
+            return byid.get(refs[to])
+        m = re.fullmatch(r'new(\d+)', to)
+        if m and 0 < int(m.group(1)) <= len(new):
+            return new[int(m.group(1)) - 1]
+        return None
+    for x in feed_json(text):
+        do, who = str(x.get('do') or ''), str(x.get('who') or '').strip()
+        if who not in ok_who or do == 'post' and kind == 'reply':
+            continue
+        txt = TR_MARK.sub('', str(x.get('text') or '')).strip()
+        tr = str(x.get('tr') or '').strip()
+        tgt = target(x.get('to')) if do != 'post' else None
+        if do != 'post' and not tgt:
+            continue
+        allp = posts + add
+        if do in ('reply', 'quote') and tgt:
+            if who == 'fan' and not feed_public(allp, tgt):
+                continue
+            if who == 'kmain' and (feed_root(allp, tgt) or tgt).get('acc') in ('me', 'ksub'):
+                who = 'ksub'                          # 세이 글엔 뒷계로만
+        if do == 'like':
+            if who != 'fan' and who not in ((tgt.get('likes') or {})):
+                likes.append([tgt['id'], who, at])
+            continue
+        if do == 'rt':
+            if who == 'fan' or tgt.get('acc') in ('ksub',) or tgt.get('rt') or any(p.get('rt') == tgt['id'] and p['acc'] == who for p in allp):
+                continue
+            add.append({'id': new_id('f'), 'acc': who, 'rt': tgt['id'], 'at': at})
+            continue
+        if do not in ('post', 'reply', 'quote') or not txt:
+            continue
+        if do == 'quote' and (who == 'fan' or tgt.get('acc') == 'ksub' and who != 'ksub'):
+            continue
+        p = {'id': new_id('f'), 'acc': who, 'text': clip(txt, 280), 'at': at, 'likes': {}, 'model': model}
+        if tr and tr != txt:
+            p['tr'] = clip(tr, 280)
+        if do == 'reply':
+            p['reply_to'] = tgt['id']
+        if do == 'quote':
+            p['quote'] = tgt['id']
+        if who == 'fan':
+            p['fan_name'] = clip(str(x.get('name') or 'ファン'), 24)
+        ph = str(x.get('photo') or '').strip()
+        if ph and do == 'post':
+            p['photo'] = clip(ph, 80)
+        if (who == 'kmain' or who in cast) and do != 'reply':
+            p['fan'] = fan_base(who)
+        add.append(p)
+        if do == 'post':
+            new.append(p)
+    if not add and not likes:
+        print('피드에 올릴 게 없어요.')
+        return None
+    # 한꺼번에 만든 것들을 몇 분씩 띄워서 (전부 같은 시각이면 어색해서) — 순서는 그대로, 미래로는 안 감
+    times, cur = [], now()
+    for _ in range(len(add) + len(likes)):
+        times.append(stamp(cur))
+        cur -= timedelta(minutes=random.randint(2, 9), seconds=random.randint(0, 59)) if kind == 'tick' else timedelta(seconds=random.randint(3, 20))
+    times.reverse()
+    for x, ts in zip(add + likes, times):
+        if isinstance(x, list):
+            x[2] = ts
+        else:
+            x['at'] = ts
+    out = {'add': add, 'likes': likes}
+    if kind == 'tick':
+        out['tick'] = at
+    print(f'피드 만듦 (글 {len(add)} · 좋아요 {len(likes)})')     # 내용은 안 찍음
+    return {'feed': out}
+
+
+def feed_due(store, t):
+    f = feed_of(store)
+    if not (FEED_HOURS[0] <= t.hour < FEED_HOURS[1]):
+        return False
+    ticks = [x for x in f.get('ticks') or [] if x[:10] == t.strftime('%Y-%m-%d')]
+    if len(ticks) >= FEED_TICKS:
+        return False
+    last = max(f.get('ticks') or [''])
+    if last and t - datetime.fromisoformat(last) < FEED_GAP:
+        return False
+    return random.random() < 0.5 or t.hour >= 21 and not ticks
+
+
+def make_feed(store, cfg):
+    """예약 실행 때: 쿄헤이·선수 새 글 + 서로 반응 + 팬 답글"""
+    t = now()
+    posts = feed_of(store)['posts']
+    day = t.strftime('%Y-%m-%d')
+    mine = sum(1 for p in posts if p['acc'] in ('kmain', 'ksub') and not p.get('reply_to') and not p.get('rt') and p['at'][:10] == day)
+    u = C(cfg, 'user_name')
+    what = ('- ' + ('{ai} 새 글 1개 (본계든 뒷계든 지금 기분·상황에 맞는 쪽. 가끔은 둘 다 써도 돼).' if mine < FEED_AI_DAY
+                    else '{ai} 새 글은 오늘 충분히 썼으니 이번엔 쓰지 마.') + '\n'
+            '- 선수들(등장인물)이 있으면 그중 0~2명이 자기 글을 1개씩. 아무도 안 써도 돼.\n'
+            '- 방금 쓴 글들이나 최근 글에 서로 반응: 선수들·{ai}의 답글·인용·좋아요·리트윗 몇 개 (너무 많지 않게).\n'
+            '- 공개 글(본계·선수 글)엔 팬 답글 1~3개.\n'
+            '- 최근 {user} 글 중 아직 {ai}이(가) 좋아요 안 누른 게 있으면 ksub 로 좋아요.\n'
+            '- 지금 시각·요일·일정에 맞게. 최근 글과 같은 얘기 되풀이하지 마.')
+    return feed_ask(store, cfg, what, 'tick')
+
+
+def make_feed_reply(store, cfg, pid):
+    """세이가 글 · 답글 · 인용을 쓰면: 쿄헤이(뒷계)와 선수들이 반응"""
+    posts = feed_of(store)['posts']
+    p = next((x for x in posts if x['id'] == pid), None)
+    if not p or p.get('acc') != 'me':
+        print('반응할 글이 없어요.')
+        return None
+    _, refs = feed_lines(store, cfg, posts)
+    ref = next((k for k, v in refs.items() if v == pid), None)
+    if not ref:
+        print('반응할 글이 없어요.')
+        return None
+    u = C(cfg, 'user_name')
+    if p.get('reply_to'):
+        parent = next((x for x in posts if x['id'] == p['reply_to']), None) or {}
+        pa = parent.get('acc')
+        who = 'ksub' if pa in ('kmain', 'ksub', 'me') else pa
+        what = (f"- {{user}}이(가) {ref}에 답글을 달았어. 그 답글을 받은 사람({acc_label(cfg, who)}, who: {who})이 {ref}에 답글을 달아. "
+                "필요하면 그 스레드의 다른 사람도 한 명 끼어들어도 돼.\n- 좋아요도 자연스럽게.")
+    elif p.get('quote'):
+        q = next((x for x in posts if x['id'] == p['quote']), None) or {}
+        who = 'ksub' if q.get('acc') in ('kmain', 'ksub', 'me', None) else q['acc']
+        what = (f"- {{user}}이(가) 글을 인용해서 {ref}을(를) 썼어. 원래 글 주인({acc_label(cfg, who)}, who: {who})이 {ref}에 답글이나 좋아요로 반응해.\n"
+                "- 다른 선수가 끼어들어도 되고 안 그래도 돼.")
+    else:
+        what = (f"- {{user}}이(가) 방금 새 글 {ref}을(를) 썼어. {{ai}}은(는) ksub 로 {ref}에 답글을 달고 좋아요도 눌러.\n"
+                "- 선수들(등장인물) 중 0~2명이 답글이나 좋아요로 반응해도 돼 (선수들은 둘 사이를 알아).\n- 팬은 못 봐.")
+    what += '\n- 새 글(post)은 쓰지 마. 반응만.'
+    return feed_ask(store, cfg, what, 'reply')
+
+
+def feed_ctx(store, cfg, hours=24):
+    """채팅·선톡 때 참고: 요즘 피드에서 쿄헤이가 쓴 글과 세이가 한 것"""
+    posts = feed_of(store)['posts']
+    since = stamp(now() - timedelta(hours=hours))
+    out = []
+    for p in posts:
+        if p['at'] > since and p['acc'] in ('kmain', 'ksub', 'me') and not p.get('rt'):
+            kind = '답글' if p.get('reply_to') else '인용' if p.get('quote') else '글'
+            out.append((p['at'], f"[{acc_label(cfg, p['acc'])} {kind}] {clip(TR_MARK.sub('', str(p.get('text') or '')), 100)}"))
+        if p['at'] > since and p['acc'] == 'me' and p.get('rt'):
+            o = next((x for x in posts if x['id'] == p['rt']), {})
+            out.append((p['at'], f"[{C(cfg, 'user_name')}] {acc_label(cfg, o.get('acc'), o)} 글을 리트윗: {clip(str(o.get('text') or ''), 60)}"))
+        for a, at in (p.get('likes') or {}).items():
+            if a == 'me' and at > since and p['acc'] in ('kmain', 'ksub'):
+                out.append((at, f"[{C(cfg, 'user_name')}] {acc_label(cfg, p['acc'])} 글에 좋아요: {clip(str(p.get('text') or ''), 60)}"))
+    out.sort()
+    return '\n'.join(x for _, x in out[-10:])
+
+
+FEED_SIDE = ('- 위 "피드"는 너희 SNS야. {user}이(가) 네 글에 좋아요·답글을 했거나 글을 올렸으면, 채팅에서 은근히 아는 척해도 좋아 '
+             '(매번은 말고, 자연스러울 때만). 본계 글은 팬들도 보는 공개 글이라는 걸 기억해.\n')
+
+
 # ---------------------------------------------------------------- 기억 (메시지 N개마다 · 편지 쓸 때 · 버튼)
 def make_memory(store, cfg, extra_chat=(), letter=None, force=False):
     m = store['memory']
@@ -1406,6 +1729,22 @@ def apply(store, patch):
                 cms = e.setdefault('comments', [])
                 if cm['id'] not in {c.get('id') for c in cms}:
                     cms.append(cm)
+    fd = patch.get('feed')
+    if fd:
+        f = feed_of(store)
+        have = {p['id'] for p in f['posts']}
+        for p in fd.get('add') or []:
+            if p['id'] not in have:
+                f['posts'].append(p)
+        for pid, acc, at in fd.get('likes') or []:
+            p = next((x for x in f['posts'] if x['id'] == pid), None)
+            if p is not None:
+                p.setdefault('likes', {}).setdefault(acc, at)
+        if fd.get('tick'):
+            f['ticks'] = (f.get('ticks') or [])[-20:] + [fd['tick']]
+        cut = (now() - timedelta(days=FEED_KEEP_DAYS)).strftime('%Y-%m-%d')
+        f['posts'] = sorted((p for p in f['posts'] if p['at'][:10] >= cut), key=lambda p: p['at'])[-FEED_MAX:]
+        store['feed'] = f
     if patch.get('memory'):
         old = store.get('memory') or {}
         if old.get('summary'):
@@ -1424,7 +1763,7 @@ def apply(store, patch):
 def main():
     global TZ
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'note', 'qna', 'diary', 'apply', 'usage'])
+    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'note', 'qna', 'diary', 'feed', 'apply', 'usage'])
     ap.add_argument('patch', nargs='?')
     ap.add_argument('--date', default='')
     ap.add_argument('--force', action='store_true')
@@ -1470,6 +1809,15 @@ def main():
         if not a.force and DIARY_LATE <= t.hour < QUIET[1]:      # 새벽 2시 예약 실행: 아직 '잘게'가 없었으면 일기를 알아서
             patch = make_diary(store, cfg, diary_day(t)) if diary_day(t) not in store['diary'] else None
         patch = patch or make_nudge(store, cfg, a.force)
+        if not a.force and feed_due(store, t):                   # 피드도 가끔 저절로 (실패해도 선톡은 그대로)
+            try:
+                fp = make_feed(store, cfg)
+                if fp:
+                    patch = dict(patch or {}, **fp)
+            except SystemExit as e:
+                print(f'피드는 건너뜀 ({e})')
+    elif a.mode == 'feed':
+        patch = make_feed_reply(store, cfg, a.date) if a.date else make_feed(store, cfg)
     elif a.mode == 'diary':
         patch = make_diary(store, cfg, a.date or diary_day())
     elif a.mode == 'note':

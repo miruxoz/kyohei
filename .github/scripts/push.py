@@ -37,6 +37,11 @@ def message(mode, patch, cfg, preview):
     if mode == 'reply' and patch.get('reply'):
         t = (patch['reply'].get('item') or {}).get('text') or ''
         return name, ('💌 편지 답글: ' + clip(t, 110)) if preview else '💌 편지에 답글이 달렸어요', 'letter'
+    if mode == 'feed' and patch.get('feed'):
+        rs = [p for p in patch['feed'].get('add') or [] if p.get('reply_to') and p.get('acc') == 'ksub']
+        if rs:
+            t = rs[0].get('tr') or rs[0].get('text') or ''
+            return name, ('🐦 피드 답글: ' + clip(t, 110)) if preview else '🐦 피드에 답글이 달렸어요', 'feed'
     return None
 
 

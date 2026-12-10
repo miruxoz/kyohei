@@ -162,12 +162,15 @@
             '..oofooooooo.', '...ofo.......', '...oo........'],
         letter: ['ooooooooooooo', 'oofffffffffoo', 'ofofffffffofo', 'offofffffoffo', 'offfofffofffo',
             'offffofoffffo', 'offfffofffffo', 'offfffffffffo', 'ooooooooooooo'],
+        feed: ['......oooo...', '.....offffo..', '....offwfffoo', '....offfffo..', '.oooffffffo..', 'offffffffffo.', '.offffffffffo',
+            '..offfffffffo', '...offffffo..', '....oooooo...', '.....o..o....'],
         settings: ['.....ooo.....', '.oo..ofo..oo.', '.ofooofooofo.', '..offfffffo..', '.ooffoooffoo.', 'offfo...offfo',
             'offfo...offfo', 'offfo...offfo', '.ooffoooffoo.', '..offfffffo..', '.ofooofooofo.', '.oo..ofo..oo.', '.....ooo.....']
     };
     var ICON_HEART = {
         chat: ['..ooo.ooo..', '.offfofffo.', 'offwffffffo', 'offfffffffo', 'offfffffffo', '.offfffffo.', '..offfffo..', '...offfo...', '....ofo....', '.....o.....'],
         letter: ['ooooooooooo', 'oofffffffoo', 'ofofffffofo', 'offofffoffo', 'offfofofffo', 'offffoffffo', 'offfffffffo', 'ooooooooooo'],
+        feed: ['.....ooo...', '....offfo..', '...offwfoo.', '...offffo..', 'oooofffffo.', 'offfffffffo', '.offffffffo', '..offfffffo', '...oooooo..', '....o..o...'],
         settings: ['oo.......oo', 'ofoo...oofo', 'offfo.offfo', 'offffoffffo', 'offfooofffo', 'offo.o.offo', 'ooo.ofo.ooo', '....ofo....', '....o.o....']
     };
 
@@ -180,6 +183,7 @@
     var LINE = {
         chat: '<path d="M4 5h16v11H10l-4 3v-3H4z"/><path d="M8 10.5h.01M12 10.5h.01M16 10.5h.01" stroke-width="2.2" stroke-linecap="round"/>',
         letter: '<rect x="3.5" y="6" width="17" height="12"/><path d="M3.5 6.5l8.5 6.5 8.5-6.5"/>',
+        feed: '<path d="M5.5 13.5c0-4.2 2.9-7.5 6.8-7.5 2.4 0 4 1.1 5 2.9l2.7 1.1-2.6 1.1c-.2 4.6-3.4 7.4-7.6 7.4H4c1-.9 1.5-2.2 1.5-5z"/><path d="M14.6 9v.01" stroke-width="2.4" stroke-linecap="round"/>',
         settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>'
     };
     function icon(set, tab) {
@@ -346,7 +350,7 @@
             }).catch(function () {});
         }
         // 탭 아이콘 (카톡 테마는 눌린 그림도 따로)
-        ['chat', 'letter', 'settings'].forEach(function (tab) {
+        ['chat', 'feed', 'letter', 'settings'].forEach(function (tab) {
             var box = document.querySelector('#tabs [data-tab="' + tab + '"] .icon');
             if (!box) return;
             var im = t.iconImg[tab], on = t.iconImgOn[tab];
