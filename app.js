@@ -1646,10 +1646,57 @@
     function feedNum(n) { return n >= 10000 ? (Math.round(n / 1000) / 10) + '만' : n >= 1000 ? n.toLocaleString('ko-KR') : String(n || ''); }
     function feedText(p) {
         var t = p.text || '';
-        if (!p.tr || p.acc === 'me') return '<div class="fp-t">' + fmt(t) + '</div>';
-        return S.feedLang === 'ko' ? '<div class="fp-t">' + fmt(p.tr) + '</div>' : '<div class="fp-t">' + fmt(t) + '</div><div class="fp-ko">' + fmt(p.tr) + '</div>';
+        var f = function (x) { return menHTML(fmt(x)); };
+        if (!p.tr || p.acc === 'me') return '<div class="fp-t">' + f(t) + '</div>';
+        return S.feedLang === 'ko' ? '<div class="fp-t">' + f(p.tr) + '</div>' : '<div class="fp-t">' + f(t) + '</div><div class="fp-ko">' + f(p.tr) + '</div>';
     }
-    function feedCanReply(p) { var r = feedRoot(p) || p; return r.acc !== 'kmain'; }      // 본계는 좋아요·리트윗만
+    function feedCanReply(p) { return !!p; }        // 어디든 답글 가능 (본계 글에 달아도 쿄헤이는 뒷계로만 반응)
+    // ---- 멘션 (@아이디)
+    function menAccs() { return ['kmain', 'ksub'].concat(castList().map(function (c) { return c.id; })); }
+    function menFind(h) {
+        h = String(h || '').toLowerCase();
+        var ids = menAccs().concat('me');
+        for (var i = 0; i < ids.length; i++) if (accInfo(ids[i]).handle.toLowerCase() === h) return ids[i];
+        return null;
+    }
+    function feedMentions(text) {
+        var out = [];
+        String(text || '').replace(/@([A-Za-z0-9_.]+)/g, function (all, h) { var id = menFind(h.replace(/\.+$/, '')); if (id && id !== 'me' && out.indexOf(id) < 0) out.push(id); });
+        return out;
+    }
+    function menHTML(h) {                     // 글 속 @아이디 → 파란 글씨 (누르면 프로필)
+        return h.replace(/(^|[^A-Za-z0-9_\/])@([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)/g, function (all, pre, hd) {
+            var id = menFind(hd); return id ? pre + '<span class="fd-men" data-facc="' + esc(id) + '">@' + hd + '</span>' : all;
+        });
+    }
+    function menPicker(ta) {                  // 쓰는 칸에서 @ 치면 계정 목록
+        var box = document.createElement('div'); box.className = 'fd-mpick hidden'; ta.insertAdjacentElement('afterend', box);
+        var at = -1;
+        function upd() {
+            var v = ta.value.slice(0, ta.selectionStart), m = /(^|\s)@([A-Za-z0-9_.]*)$/.exec(v);
+            if (!m) { box.classList.add('hidden'); return; }
+            at = v.length - m[2].length - 1;
+            var q = m[2].toLowerCase(), list = menAccs().map(function (id) { return accInfo(id); }).filter(function (a) {
+                return !q || a.handle.toLowerCase().indexOf(q) >= 0 || String(a.name).toLowerCase().indexOf(q) >= 0;
+            });
+            if (!list.length) { box.classList.add('hidden'); return; }
+            box.innerHTML = list.map(function (a) {
+                return '<button type="button" data-mh="' + esc(a.handle) + '">' + feedAv(a, 'sm') + '<span class="fd-mn"><b>' + esc(a.name) + '</b><small>@' + esc(a.handle) + '</small></span></button>';
+            }).join('');
+            box.querySelectorAll('[data-facc]').forEach(function (x) { x.removeAttribute('data-facc'); });
+            loadPics(box); box.classList.remove('hidden');
+        }
+        ta.addEventListener('input', upd); ta.addEventListener('click', upd);
+        box.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        box.addEventListener('click', function (e) {
+            var b = e.target.closest('[data-mh]'); if (!b || at < 0) return;
+            e.stopPropagation();
+            var end = ta.selectionStart, ins = '@' + b.dataset.mh + ' ';
+            ta.value = ta.value.slice(0, at) + ins + ta.value.slice(end);
+            var c = at + ins.length; ta.focus(); ta.setSelectionRange(c, c);
+            box.classList.add('hidden'); ta.dispatchEvent(new Event('input'));
+        });
+    }
     function feedCanRt(p) { return p.acc !== 'ksub'; }                                     // 잠금 계정 글은 리트윗 안 됨
     function feedCounts(p) {
         var ps = feedOf().posts, f = p.fan || {};
@@ -1738,7 +1785,6 @@
             html = anc.map(function (x) { return feedCard(x, { anc: true }); }).join('') + feedBig(p);
             if (feedCanReply(p)) html += '<div class="fd-rbox">' + (tgt.id !== p.id ? '<div class="fd-to">@' + esc(accInfo(tgt.acc, tgt).handle) + ' 님에게 보내는 답글 <button type="button" data-fto-x>✕</button></div>' : '') +
                 '<div class="fd-rrow">' + feedAv(accInfo('me'), 'sm') + '<textarea id="fd-in" rows="1" placeholder="답글 게시하기"></textarea><button type="button" class="fd-rsend" id="fd-send">답글</button></div></div>';
-            else html += '<div class="fd-note">본계 글에는 좋아요·재게시만 할 수 있어요</div>';
             if (S.feedBusy[root.id]) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> 답글 기다리는 중…</div>';
             html += '<div class="fd-th">' + thread.map(function (x) { return feedCard(x); }).join('') + '</div>';
         }
@@ -1747,7 +1793,7 @@
         var ta = $('#fd-in', box);
         if (ta) {
             var sync = function () { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; $('#fd-send', box).classList.toggle('on', !!ta.value.trim()); };
-            ta.value = keep; sync(); ta.addEventListener('input', sync);
+            ta.value = keep; sync(); ta.addEventListener('input', sync); menPicker(ta);
         }
     }
     S.profTab = 'posts';
@@ -1820,6 +1866,7 @@
         ps.forEach(function (p) {
             if (p.acc === 'me' || p.acc === 'fan' || p.fan_name) return;
             if (p.reply_to && mine[p.reply_to]) add('reply', p.at, p.acc, p.id, p);
+            else if (!p.rt && new RegExp('@' + accInfo('me').handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_])', 'i').test((p.text || '') + ' ' + (p.tr || ''))) add('mention', p.at, p.acc, p.id, p);
             if (p.quote && mine[p.quote]) add('quote', p.at, p.acc, p.id, p);
             if (p.rt && mine[p.rt]) add('rt', p.at, p.acc, p.rt);
         });
@@ -1834,14 +1881,14 @@
     function feedNotiList() {
         var ns = feedNotis(), seen = S.notiSeenAt || '';
         if (!ns.length) return '<div class="empty">아직 알림이 없어요<br><small>내 글에 ' + esc(shortAi()) + '나 등장인물이 반응하면 여기 모여요</small></div>';
-        var icon = { reply: ico('reply'), quote: ico('rt'), rt: ico('rt'), like: ico('heart') };
+        var icon = { reply: ico('reply'), quote: ico('rt'), rt: ico('rt'), like: ico('heart'), mention: '<b class="fn-at">@</b>' };
         return ns.map(function (n) {
             var whos = n.who.map(function (k) { return accInfo(k); }), first = whos[0];
             var names = '<b>' + esc(first.name) + '</b>' + (whos.length > 1 ? ' 님 외 ' + (whos.length - 1) + '명이' : ' 님이');
-            var mp = feedPost(n.kind === 'like' || n.kind === 'rt' ? n.pid : (n.post.reply_to || n.post.quote)), snip = mp && mp.text ? '<div class="fn-s">' + esc(String(mp.text).slice(0, 80)) + '</div>' : '';
-            if (n.kind === 'reply' || n.kind === 'quote') {
+            var mp = feedPost(n.kind === 'like' || n.kind === 'rt' ? n.pid : (n.post.reply_to || n.post.quote || '')), snip = mp && mp.text ? '<div class="fn-s">' + esc(String(mp.text).slice(0, 80)) + '</div>' : '';
+            if (n.kind === 'reply' || n.kind === 'quote' || n.kind === 'mention') {
                 return '<div class="fn-row' + (n.at > seen ? ' new' : '') + '" data-fnp="' + esc(n.pid) + '"><div class="fn-i ' + n.kind + '">' + icon[n.kind] + '</div><div class="fn-b">' +
-                    '<div class="fn-avs">' + feedAv(first, 'sm') + '</div><div class="fn-t">' + names + ' ' + (n.kind === 'reply' ? '답글을 달았어요' : '내 글을 인용했어요') + ' · <span class="fp-hd">' + esc(feedAgo(n.at)) + '</span></div>' +
+                    '<div class="fn-avs">' + feedAv(first, 'sm') + '</div><div class="fn-t">' + names + ' ' + ({ reply: '답글을 달았어요', quote: '내 글을 인용했어요', mention: '나를 멘션했어요' })[n.kind] + ' · <span class="fp-hd">' + esc(feedAgo(n.at)) + '</span></div>' +
                     (n.post.text ? feedText(n.post) : '') + '</div></div>';
             }
             return '<div class="fn-row' + (n.at > seen ? ' new' : '') + '" data-fnp="' + esc(n.pid) + '"><div class="fn-i ' + n.kind + '">' + icon[n.kind] + '</div><div class="fn-b">' +
@@ -1972,6 +2019,7 @@
                 '<div class="nt-pic"><span id="fc-prev"></span><button type="button" class="btn small" id="fc-add">📷 사진</button><input type="file" id="fc-file" accept="image/*" hidden></div>'),
             [{ label: '취소', value: null }, { label: '게시하기', cls: 'main', value: function (m) { return $('#fc-t', m).value.trim(); } }]);
         var m = $('#modal');
+        menPicker($('#fc-t', m));
         if (!q) {
             $('#fc-add', m).onclick = function () { $('#fc-file', m).click(); };
             $('#fc-file', m).onchange = async function (e) {
@@ -1986,6 +2034,7 @@
         if (!text && !img) { toast('내용을 써 주세요'); return; }
         var p = { id: uid('f'), acc: 'me', text: text, at: stamp(), likes: {} };
         if (img) p.img = img; if (q) p.quote = q.id;
+        var men = feedMentions(text); if (men.length) p.mentions = men;
         if (await feedSave(function (f) { if (!f.posts.some(function (x) { return x.id === p.id; })) f.posts.push(p); }, q ? '피드 인용' : '피드 글')) feedAsk(p.id, p.id);
     }
     async function feedReply() {
@@ -1993,6 +2042,7 @@
         var v = S.feedView, root = feedRoot(feedPost(v.id)); if (!root) return;
         var to = S.feedTo && feedPost(S.feedTo) ? S.feedTo : v.id;
         var p = { id: uid('f'), acc: 'me', text: text, at: stamp(), likes: {}, reply_to: to };
+        var men = feedMentions(text); if (men.length) p.mentions = men;
         $('#fd-send').disabled = true;
         if (await feedSave(function (f) { if (!f.posts.some(function (x) { return x.id === p.id; })) f.posts.push(p); }, '피드 답글')) {
             S.feedTo = null; if ($('#fd-in')) $('#fd-in').value = ''; renderFeed(); feedAsk(p.id, root.id);

@@ -869,3 +869,15 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .cast-it { display: block; width: 100%; text-align: left; padding: 12px 14px; border-radius: 14px; background: var(--fill); margin-bottom: 8px; }
 .cast-it small { margin-left: 6px; color: var(--sub); }
 .cast-it span { display: block; font-size: 13px; color: var(--sub); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 멘션 */
+.fd-men { color: #1d9bf0; cursor: pointer; }
+.fd-mpick { margin-top: 6px; border: 1px solid var(--fd-sep, #eff3f4); border-radius: 14px; background: var(--fd-bg, #fff); max-height: 220px; overflow-y: auto; box-shadow: 0 4px 16px rgba(0,0,0,.08); text-align: left; }
+.fd-mpick.hidden { display: none; }
+.fd-mpick button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; text-align: left; color: var(--fd-text, #0f1419); }
+.fd-mpick button + button { border-top: 1px solid var(--fd-sep, #eff3f4); }
+.fd-mn { display: flex; flex-direction: column; min-width: 0; font-size: 14px; }
+.fd-mn small { color: var(--fd-sub, #536471); }
+.fd-rrow .fd-mpick { position: absolute; left: 60px; right: 16px; top: 100%; z-index: 4; }
+.fd-rbox { position: relative; }
+.fn-at { font-size: 24px; line-height: 1; color: #1d9bf0; font-weight: 800; }

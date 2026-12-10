@@ -1349,10 +1349,38 @@ def feed_root(posts, p):
     return p
 
 
+def feed_chain(posts, p):
+    """p 와 p 가 답한 글들 (맨 처음 글까지)"""
+    out, seen = [], set()
+    while p and p.get('id') not in seen:
+        seen.add(p.get('id'))
+        out.append(p)
+        p = next((x for x in posts if x['id'] == p.get('reply_to')), None) if p.get('reply_to') else None
+    return out
+
+
+def feed_secret(posts, p):
+    """세이나 뒷계가 끼어 있는 글 (잠금 계정이라 팬은 못 보고, 본계는 반응하면 안 됨)"""
+    return any(x.get('acc') in ('ksub', 'me') for x in feed_chain(posts, p))
+
+
 def feed_public(posts, p):
-    """팬이 볼 수 있는 글인가 (쿄헤이 본계 · 선수 계정 글과 그 답글)"""
-    r = feed_root(posts, p) or p
-    return r.get('acc') not in ('ksub', 'me')
+    """팬이 볼 수 있는 글인가 (쿄헤이 본계 · 선수 계정 글과 그 답글 — 세이·뒷계 답글 밑은 제외)"""
+    return not feed_secret(posts, p)
+
+
+FEED_HANDLES = {'kmain': 'kyohei_official', 'ksub': 'kyohei_secret', 'me': 'sei'}     # 앱의 기본 아이디와 같게
+
+
+def feed_handle(store, cfg, acc):
+    pr = (feed_of(store).get('profiles') or {}).get(acc) or {}
+    c = next((x for x in cast_list(cfg) if x['id'] == acc), None) or {}
+    return str(pr.get('handle') or c.get('handle') or FEED_HANDLES.get(acc) or acc).lstrip('@')
+
+
+def feed_handles(store, cfg):
+    ids = ['kmain', 'ksub', 'me'] + [c['id'] for c in cast_list(cfg)]
+    return '\n'.join(f"- {acc_label(cfg, a)} (who: {a}) = @{feed_handle(store, cfg, a)}" for a in ids)
 
 
 def cast_cards(cfg):
@@ -1395,7 +1423,9 @@ FEED_RULE = '''# 계정과 규칙
 - ksub = {ai} 뒷계. 잠금 계정이라 {user}와 선수들(등장인물)만 봐. 속마음, {user} 얘기, 투정, 혼잣말 다 돼. {user}에게 답글은 무조건 ksub 로.
 - 선수들 계정(등장인물 id)도 공개 계정이야. 거기서도 {user}와 {ai}의 연애 얘기는 하지 마. 놀리는 건 ksub 글의 답글에서만.
 - me = {user}. {user}의 글이나 행동은 절대 지어내지 마.
-- fan = 이름 없는 팬. 공개 글(kmain·선수 글)에만 답글을 달 수 있어. ksub·{user} 글엔 못 달아. name 에 일본 팬다운 닉네임 (매번 새로, 다양하게).
+- {user} 글, {user} 답글, 또는 {user}가 끼어 있는 스레드엔 kmain 은 아무 반응도 하지 마 (답글·좋아요·인용·리트윗 전부). {ai}의 반응은 무조건 ksub 로.
+- 멘션은 "@아이디" 로 (아래 아이디 목록). {user}를 멘션하는 건 ksub 에서만.
+- fan = 이름 없는 팬. 공개 글(kmain·선수 글)에만 답글을 달 수 있어. ksub·{user} 글이나 그 밑 답글엔 못 달아. name 에 일본 팬다운 닉네임 (매번 새로, 다양하게).
 - 팬들은 한 명 한 명 다른 사람이야. 말투·길이·나이대·텐션을 전부 다르게: 정중한 존댓말 팬, 반말로 친근한 팬, 이모지·느낌표 범벅인 팬, 한 단어 감탄만 하는 팬,
   배구 기술 얘기하는 고인물 팬, 오타쿠 말투, 사투리, 서툰 일본어를 쓰는 해외 팬, 짧은 드립 치는 팬 등. 같은 표현(お疲れ様です! 같은 것)을 여러 팬이 되풀이하지 마.
   tr 도 그 팬 말투 그대로 살려서 (존댓말 팬은 존댓말, 반말 팬은 반말).
@@ -1432,6 +1462,7 @@ def feed_ask(store, cfg, what, kind, images=None):
               f"# 일정 (오늘부터 2주)\n{events_ctx(store, cfg)}\n\n"
               f"# 최근 채팅 (참고만 — 피드엔 이 대화를 그대로 옮기지 마)\n{history(store, cfg, n=16) or '(없음)'}\n\n"
               f"# 등장인물 (선수들)\n{cast_cards(cfg)}\n\n"
+              f"# 아이디\n{feed_handles(store, cfg)}\n\n"
               f"# 지금까지 피드 (마지막이 가장 최근)\n{lines}\n\n"
               + names(cfg, FEED_RULE).format() +
               f"\n# 이번에 할 것\n{names(cfg, what)}\n" + kao_rule(store))
@@ -1491,14 +1522,14 @@ def feed_build(store, cfg, text, refs, model, kind):
         if do in ('reply', 'quote') and tgt:
             if who == 'fan' and not feed_public(allp, tgt):
                 continue
-            if who == 'kmain' and (feed_root(allp, tgt) or tgt).get('acc') in ('me', 'ksub'):
-                who = 'ksub'                          # 세이 글엔 뒷계로만
+        if who == 'kmain' and do in ('reply', 'quote', 'like', 'rt') and feed_secret(allp, tgt):
+            who = 'ksub'                              # 세이가 끼어 있으면 본계는 가만히, 뒷계로만
         if do == 'like':
             if who != 'fan' and who not in ((tgt.get('likes') or {})):
                 likes.append([tgt['id'], who, at])
             continue
         if do == 'rt':
-            if who == 'fan' or tgt.get('acc') in ('ksub',) or tgt.get('rt') or any(p.get('rt') == tgt['id'] and p['acc'] == who for p in allp):
+            if who == 'fan' or tgt.get('acc') in ('ksub', 'me') or tgt.get('rt') or any(p.get('rt') == tgt['id'] and p['acc'] == who for p in allp):
                 continue
             add.append({'id': new_id('f'), 'acc': who, 'rt': tgt['id'], 'at': at})
             continue
@@ -1598,7 +1629,7 @@ def make_feed_reply(store, cfg, pid):
     if p.get('reply_to'):
         parent = next((x for x in posts if x['id'] == p['reply_to']), None) or {}
         pa = parent.get('acc')
-        who = 'ksub' if pa in ('kmain', 'ksub', 'me') else pa
+        who = 'ksub' if pa in ('kmain', 'ksub', 'me', 'fan', None) else pa
         what = (f"- {{user}}이(가) {ref}에 답글을 달았어. 그 답글을 받은 사람({acc_label(cfg, who)}, who: {who})이 {ref}에 답글을 달아. "
                 "그 스레드에 있는 사람이나 다른 선수(등장인물)가 최대 2명까지 더 끼어들어도 돼 (자연스러울 때만, 0명도 괜찮아).\n"
                 f"- 누가 끼어들어 {ref}에 답했으면, 그 끼어든 답글에 {{ai}}(ksub)나 다른 사람이 한 번 더 이어서 답글을 달아도 돼 (key 로 이어 달기 · 자연스러울 때만).\n"
@@ -1614,6 +1645,16 @@ def make_feed_reply(store, cfg, pid):
     else:
         what = (f"- {{user}}이(가) 방금 새 글 {ref}을(를) 썼어. {{ai}}은(는) ksub 로 {ref}에 답글을 달고 좋아요도 눌러.\n"
                 "- 선수들(등장인물) 중 0~2명이 답글이나 좋아요로 반응해도 돼 (선수들은 둘 사이를 알아).\n- 팬은 못 봐.")
+    cast = {c['id'] for c in cast_list(cfg)}
+    men = []
+    for m in p.get('mentions') or []:                 # 세이가 @로 부른 사람은 꼭 대답 (본계를 불러도 뒷계로)
+        m = 'ksub' if m in ('kmain', 'ksub') else m
+        if (m == 'ksub' or m in cast) and m not in men:
+            men.append(m)
+    if men:
+        what += ('\n- {user}이(가) ' + ref + '에서 ' + ', '.join(f"{acc_label(cfg, m)}(who: {m})" for m in men) +
+                 '을(를) 멘션해서 불렀어. 불린 사람은 꼭 ' + ref + '에 답글을 달아 (끼어드는 인원과 별개).' +
+                 (' 본계를 불렀어도 {ai}은(는) ksub 로만 답해.' if 'kmain' in (p.get('mentions') or []) else ''))
     what += '\n- 새 글(post)은 쓰지 마. 반응만.'
     imgs = []
     if p.get('img'):                                  # 세이가 붙인 사진은 직접 보고 반응
