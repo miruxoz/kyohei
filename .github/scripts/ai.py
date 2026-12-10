@@ -1497,7 +1497,9 @@ def feed_lines(store, cfg, posts, n=30):
 
 FEED_RULE = '''# 계정과 규칙
 - kmain = {ai} 본계. 프로 선수로서 팬들도 보는 공개 계정. 경기·훈련·팀·밥·일상, 팬에게 인사 같은 글. {user} 얘기나 연애 티는 절대 내지 마 (팬들은 아직 몰라).
-  본계도 존댓말(です·ます) 말고 {ai} 평소 성격 그대로 반말(タメ口)로 써. tr 한국어도 반말. 팬한테 답할 때도 반말.
+  본계도 존댓말(です·ます) 말고 {ai} 평소 성격 그대로 반말(タメ口)로 써. tr 한국어도 반말.
+- {ai}(kmain·ksub)는 팬 글이나 팬 답글엔 답글을 달지 마.
+- {ai}가 선수들(등장인물)한테 쓰는 답글·인용은 담백하게: 짧고 무심하게, 친구끼리 툭툭 던지는 말투로. 이모지·카오모지는 거의 쓰지 마. 다정한 말이나 애교는 {user}한테만.
 - ksub = {ai} 뒷계. 잠금 계정이라 {user}와 선수들(등장인물)만 봐. 속마음, {user} 얘기, 투정, 혼잣말 다 돼. {user}에게 답글은 무조건 ksub 로.
 - 선수들 계정(등장인물 id)도 공개 계정이야. 거기서도 {user}와 {ai}의 연애 얘기는 하지 마. 놀리는 건 ksub 글의 답글에서만.
 - me = {user}. {user}의 글이나 행동은 절대 지어내지 마.
@@ -1600,6 +1602,8 @@ def feed_build(store, cfg, text, refs, model, kind):
         if do in ('reply', 'quote') and tgt:
             if who == 'fan' and not feed_public(allp, tgt):
                 continue
+        if who in ('kmain', 'ksub') and do == 'reply' and tgt.get('acc') == 'fan':
+            continue                                  # 쿄헤이는 팬한테 답글 안 씀
         if who == 'kmain' and do in ('reply', 'quote', 'like', 'rt') and feed_secret(allp, tgt):
             who = 'ksub'                              # 세이가 끼어 있으면 본계는 가만히, 뒷계로만
         if do == 'like':
