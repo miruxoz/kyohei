@@ -700,8 +700,20 @@
 
     // 해석에 카오모지가 빠졌으면 원문 것을 뒤에 붙여 주기 (예: (*´艸`) / ٩(◕‿◕)۶)
     var KAO = /(?:[٩ヾ\\o]|[^\s\p{L}\p{N}、。，,.!?！？…])*[(（][^()（）\n]{1,16}[)）](?:[۶ﻭノﾉシ/o]|[^\s\p{L}\p{N}、。，,.!?！？…(（])*/gu;
+    // 해석에서 카오모지 팔(ノ·シ…)이 한글로 읽혀 버린 것 되돌리기: ( ^_^)노 → ( ^_^)ノ
+    var KANA_KO = { 'ノ': '노', 'ﾉ': '노', 'シ': '시', 'ｼ': '시', 'ツ': '츠|쓰|쯔', 'ｯ': '츠|쓰', 'ヾ': '[헤해]', 'ゞ': '[헤해]', 'ヽ': '[헤해]' };
+    var KAO_ARMS = /[٩ヾヽゞ\\o]{0,2}[(（][^()（）\n가-힣]{1,16}[)）][۶ﻭノﾉシツ\/o♡]{0,2}/g;
+    function fixKao(text, tr) {
+        tr = String(tr || ''); if (!tr || !text) return tr;
+        (String(text).match(KAO_ARMS) || []).forEach(function (k) {
+            if (tr.indexOf(k) >= 0 || !Array.from(k).some(function (c) { return KANA_KO[c]; })) return;
+            var pat = Array.from(k).map(function (c) { var e = c.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); return KANA_KO[c] ? '(?:' + e + '|' + KANA_KO[c] + ')' : e; }).join('');
+            tr = tr.replace(new RegExp(pat, 'g'), function () { return k; });
+        });
+        return tr;
+    }
     function trOf(r) {
-        var tr = String(r.tr || ''), add = [];
+        var tr = fixKao(r.text, r.tr), add = [];
         (String(r.text || '').match(KAO) || []).forEach(function (k) {
             var mid = k.replace(/^[^(（]*[(（]|[)）][^)）]*$/g, '');
             if (!/[^\p{L}\p{N}\s]/u.test(mid)) return;          // (笑)처럼 글자만 든 괄호는 카오모지 아님
@@ -1104,9 +1116,16 @@
             { label: '↩ 답장', fn: function () { setReply(r.id); } },
             { label: r.fav ? '♡ 하트 빼기' : '♥ 하트', fn: function () { patchRow(r.id, function (x) { if (x.fav) delete x.fav; else x.fav = true; }, '하트'); } },
             r.stamp ? null : { label: '✎ 수정', fn: async function () {
-                var ko = r.tr && S.lang === 'ko';           // 자막이 한국어일 땐 보이는 한국어(해석)를 고침
-                var t = await editBox(ko ? '해석 고치기' : '말풍선 고치기', (ko ? r.tr : r.text) || ''); if (t == null) return;
-                patchRow(r.id, function (x) { if (ko) x.tr = t; else x.text = t; }, '수정');
+                if (r.from === 'ai' && r.tr) {              // 일본어 말풍선: 원문 · 해석을 한 번에
+                    var v = await modal('<div class="f-t">말풍선 고치기</div><div class="hint">일본어 (원문)</div><textarea class="in sm" id="eb-ja">' + esc(r.text || '') + '</textarea>' +
+                        '<div class="hint" style="margin-top:8px">한국어 (해석)</div><textarea class="in sm" id="eb-ko">' + esc(trOf(r)) + '</textarea>',
+                        [{ label: '취소', value: null }, { label: '저장', cls: 'main', value: function (m) { return { ja: $('#eb-ja', m).value.trim(), ko: $('#eb-ko', m).value.trim() }; } }]);
+                    if (!v || !v.ja) return;
+                    patchRow(r.id, function (x) { x.text = v.ja; if (v.ko) x.tr = v.ko; else delete x.tr; }, '수정');
+                    return;
+                }
+                var t = await editBox('말풍선 고치기', r.text || ''); if (t == null) return;
+                patchRow(r.id, function (x) { x.text = t; }, '수정');
             } },
             r.stamp ? null : { label: '⎘ 복사', fn: function () { copy(r.from === 'me' ? stripOOC(r.text) || r.text : r.tr && S.lang === 'ko' ? trOf(r) : r.text); } },
             r.tr && !r.stamp ? { label: S.lang === 'ko' ? 'あ 원문 복사' : '가 해석 복사', fn: function () { copy(S.lang === 'ko' ? r.text : trOf(r)); } } : null,
@@ -1711,7 +1730,8 @@
         var t = p.text || '';
         var f = function (x) { return menHTML(fmt(x)); };
         if (!p.tr || p.acc === 'me') return '<div class="fp-t">' + f(t) + '</div>';
-        return S.feedLang === 'ko' ? '<div class="fp-t">' + f(p.tr) + '</div>' : '<div class="fp-t">' + f(t) + '</div><div class="fp-ko">' + f(p.tr) + '</div>';
+        var ko = fixKao(t, p.tr);
+        return S.feedLang === 'ko' ? '<div class="fp-t">' + f(ko) + '</div>' : '<div class="fp-t">' + f(t) + '</div><div class="fp-ko">' + f(ko) + '</div>';
     }
     function feedCanReply(p) { return !!p; }        // 어디든 답글 가능 (본계 글에 달아도 쿄헤이는 뒷계로만 반응)
     // ---- 멘션 (@아이디)

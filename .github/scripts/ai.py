@@ -640,7 +640,7 @@ def make_rows(cfg, text, at, model, stamps, extra=None):
             row['text'] = ''
             row['stamp'] = {'path': it['path'], 'mime': it.get('mime') or 'image/png', 'mean': it.get('mean') or ''}
         elif tr:
-            row['tr'] = tr
+            row['tr'] = fix_kao(b, tr)
         out.append(row)
     return out or [dict({'id': new_id('a'), 'from': 'ai', 'text': '…', 'at': at, 'model': model}, **(extra or {}))]
 PHOTO_RULE = ('- 아주 가끔(대화 여러 번에 한 번 정도), 상황에 어울릴 때만 사진을 보낼 수 있어. '
@@ -808,7 +808,8 @@ def cur_status(store, cfg):
 
 JA_RULES = {      # 설정 → AI → 일본어 비율
     'all': ('- 말풍선은 전부 일본어로 써. 그리고 말풍선마다 그 줄 맨 끝에 [[해석: 한국어 해석]]을 붙여. '
-            '이 표시는 따로 저장돼서 {user}에게 한국어 자막으로 보여. 괄호로 해석을 따로 쓰지 마. 해석에도 원문에 있는 이모지와 카오모지를 같은 자리에 그대로 붙여.\n'
+            '이 표시는 따로 저장돼서 {user}에게 한국어 자막으로 보여. 괄호로 해석을 따로 쓰지 마. 해석에도 원문에 있는 이모지와 카오모지를 같은 자리에 그대로 붙여 '
+            '(카오모지 속 ノ·シ 같은 가나도 번역하지 말고 글자 그대로).\n'
             '- 해석은 {user}가 읽는 {ai}의 한국어 대사야. 위의 한국어 말투 규칙(반말, 자연스러운 구어체, 호칭, 금지 표현)을 해석에도 똑같이 지켜. '
             '君은 "너"로 옮기지 말고 {user} 이름으로 옮겨.'),
     'half': ('- 짧은 말·리액션·애정 표현은 일본어로, 길게 설명하는 얘기는 한국어로 써.\n' + TR_RULE +
@@ -819,6 +820,22 @@ JA_RULES = {      # 설정 → AI → 일본어 비율
 
 KAO_FIND = re.compile(r'[٩ヾ\\o]?[(（][^()（）\n가-힣]{1,16}[)）][۶ﻭノﾉ/o♡]?')
 KAO_PLAIN = re.compile(r'[\sA-Za-z0-9ぁ-ゖァ-ヺー一-龯、。,.!?！？:：]')
+KAO_ARMS = re.compile(r'[٩ヾヽゞ\\o]{0,2}[(（][^()（）\n가-힣]{1,16}[)）][۶ﻭノﾉシツ/o♡]{0,2}')
+
+
+KANA_KO = {'ノ': '노', 'ﾉ': '노', 'シ': '시', 'ｼ': '시', 'ツ': '츠|쓰|쯔', 'ｯ': '츠|쓰', 'ヾ': '[헤해]', 'ゞ': '[헤해]', 'ヽ': '[헤해]'}   # 카오모지 팔이 한글로 읽혀 버린 것
+
+
+def fix_kao(text, tr):
+    """해석에서 카오모지 속 가나가 한글로 바뀐 것 되돌리기: ( ^_^)ノ → ( ^_^)노 (X) → ( ^_^)ノ"""
+    if not tr or not text:
+        return tr
+    for k in set(KAO_ARMS.findall(text)):
+        if not any(ch in KANA_KO for ch in k) or k in tr:
+            continue
+        pat = ''.join(f"(?:{re.escape(ch)}|{KANA_KO[ch]})" if ch in KANA_KO else re.escape(ch) for ch in k)
+        tr = re.sub(pat, lambda m: k, tr)
+    return tr
 
 
 def kao_rule(store, n=30):
@@ -1575,7 +1592,7 @@ def feed_build(store, cfg, text, refs, model, kind):
         if who not in ok_who or do == 'post' and kind == 'reply':
             continue
         txt = TR_MARK.sub('', str(x.get('text') or '')).strip()
-        tr = str(x.get('tr') or '').strip()
+        tr = fix_kao(txt, str(x.get('tr') or '').strip())
         tgt = target(x.get('to')) if do != 'post' else None
         if do != 'post' and not tgt:
             continue
