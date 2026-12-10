@@ -148,6 +148,58 @@
         return e.message || '문제가 생겼어요';
     }
 
+    // 앱 전체: 왼쪽 끝에서 오른쪽으로 쓸면 뒤로 (화면이 손가락을 따라옴 · 피드는 따로)
+    function backTarget() {
+        if (!$('#modal').classList.contains('hidden') || !$('#sheet').classList.contains('hidden') || !$('#viewer').classList.contains('hidden')) return null;
+        var o = $('#overlay');
+        if (!o.classList.contains('hidden')) {
+            var inner = (S.notesOn && (S.noteOpen || S.diaryOpen)) || (S.qnaOn && S.qnaOpen);
+            return { el: o, btn: $('[data-close]', o), final: !inner };
+        }
+        var m = $('#cmenu');
+        if (!m.classList.contains('hidden')) return { el: m, btn: $('[data-cm="back"]', m), final: true };
+        if (S.tab === 'letter' && !$('#letter-back').classList.contains('hidden')) return { el: $('#tab-letter'), btn: $('#letter-back') };
+        if (S.tab === 'settings' && !$('#set-back').classList.contains('hidden')) return { el: $('#tab-settings'), btn: $('#set-back') };
+        return null;
+    }
+    function swipeBack() {
+        var sx = 0, sy = 0, tg = null, mode = '', dx = 0;
+        document.addEventListener('touchstart', function (e) {
+            mode = ''; tg = null;
+            if (e.touches.length > 1 || e.touches[0].clientX > 26) return;
+            tg = backTarget(); if (!tg || !tg.btn) { tg = null; return; }
+            sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; mode = 'wait';
+        }, { passive: true });
+        document.addEventListener('touchmove', function (e) {
+            if (!tg || !mode) return;
+            var t = e.touches[0]; dx = t.clientX - sx;
+            if (mode === 'wait') {
+                if (Math.abs(t.clientY - sy) > Math.abs(dx)) { mode = ''; return; }
+                if (dx < 8) return;
+                mode = 'drag'; tg.el.style.transition = 'none'; tg.el.style.boxShadow = '-8px 0 24px rgba(0,0,0,.12)';
+            }
+            e.preventDefault();
+            var base = tg.el === $('#overlay') || tg.el === $('#cmenu') ? 'translateX(-50%) ' : '';      // 겹쳐 뜨는 화면은 가운데 정렬용 이동이 있음
+            tg.el.style.transform = base + 'translateX(' + Math.max(0, dx) + 'px)';
+        }, { passive: false });
+        document.addEventListener('touchend', function () {
+            if (mode !== 'drag' || !tg) { mode = ''; tg = null; return; }
+            var el = tg.el, g = tg, go = dx > Math.min(110, el.clientWidth * .3), base = el === $('#overlay') || el === $('#cmenu') ? 'translateX(-50%) ' : '';
+            el.style.transition = 'transform .2s ease-out';
+            el.style.transform = base + (go ? 'translateX(100%)' : 'translateX(0)');
+            mode = ''; tg = null;
+            setTimeout(function () {
+                if (go) {
+                    if (g.final) { S.swipeClose = true; g.btn.click(); S.swipeClose = false; }
+                    else g.btn.click();
+                }
+                el.style.transition = 'none'; el.style.transform = ''; el.style.boxShadow = '';
+                if (go && !g.final) play(el === $('#overlay') ? $('.list', el) || el : el, 'pop-in');     // 겹친 화면은 안쪽만 (가운데 정렬 이동과 안 겹치게)
+                setTimeout(function () { el.style.transition = ''; }, 30);
+            }, 200);
+        }, { passive: true });
+    }
+
     // 꾹 누르기 (500ms) · PC 오른쪽 클릭
     function longPress(container, selector, fn) {
         var timer = null, sx = 0, sy = 0, fired = false;
@@ -1050,7 +1102,7 @@
     }
     function closeChatMenu(now) {
         var m = $('#cmenu'); if (m.classList.contains('hidden')) return;
-        if (now || matchMedia('(prefers-reduced-motion: reduce)').matches) { m.classList.add('hidden'); return; }
+        if (now || S.swipeClose || matchMedia('(prefers-reduced-motion: reduce)').matches) { m.classList.add('hidden'); return; }
         m.classList.add('out'); setTimeout(function () { m.classList.add('hidden'); m.classList.remove('out'); }, 230);
     }
 
@@ -1149,7 +1201,7 @@
         return o;
     }
     function closeOverlay(slide) {
-        var o = $('#overlay');
+        var o = $('#overlay'); if (S.swipeClose) slide = false;
         if (!slide || matchMedia('(prefers-reduced-motion: reduce)').matches) { o.classList.add('hidden'); o.classList.remove('above'); o.innerHTML = ''; return; }
         o.classList.add('down');
         setTimeout(function () { o.classList.add('hidden'); o.classList.remove('down', 'above'); o.innerHTML = ''; }, 220);
@@ -3641,6 +3693,7 @@
         });
         longPress(log, '.bub:not(.typing)', bubbleMenu);
         swipeReply(log);
+        swipeBack();
         $('#reply-bar').addEventListener('click', function (e) { if (e.target.closest('.rb-x')) clearReply(); else if (S.replyTo) jumpTo(S.replyTo); });
         $('#viewer').onclick = function () { this.classList.add('hidden'); };
         $('#btn-search').onclick = openSearch;
