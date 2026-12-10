@@ -731,6 +731,64 @@
         return '<div class="' + cls + '" data-id="' + esc(r.id) + '">' + (r.fav ? '<span class="fav">♥</span>' : '') + inner + '</div>';
     }
 
+    // ---- 답장 (말풍선을 왼쪽으로 쓱 · 꾹 눌러 '답장')
+    function rqText(o) {
+        if (!o) return '이전 메시지';
+        if (o.stamp) return '스탬프 · ' + (o.stamp.mean || '');
+        var t = o.from === 'me' ? stripOOC(o.text || '') : o.tr && S.lang === 'ko' ? trOf(o) : String(o.text || '');
+        if (o.from === 'ai' && PHOTO_RE.test(String(o.text || '').trim())) return '📷 사진';
+        if (o.img) return '📷 사진' + (t ? ' · ' + t : '');
+        return t.replace(/\s+/g, ' ').slice(0, 60) || '…';
+    }
+    function rqName(o) { return !o ? '' : o.from === 'ai' ? aiName() : userName(); }
+    function rqHTML(r) {
+        if (!r.re) return '';
+        var o = findRow(r.re);
+        return '<button type="button" class="rq" data-rq="' + esc(r.re) + '"><b>' + esc(o ? rqName(o) + '에게 답장' : '답장') + '</b><span>' + esc(rqText(o)) + '</span></button>';
+    }
+    function setReply(id) {
+        var o = findRow(id); if (!o || o._pending) return;
+        S.replyTo = id;
+        var bar = $('#reply-bar');
+        bar.innerHTML = '<span class="rb-i">↩</span><div class="rb-b"><b>' + esc(rqName(o)) + '에게 답장</b><span>' + esc(rqText(o)) + '</span></div><button type="button" class="rb-x" aria-label="답장 취소">✕</button>';
+        bar.classList.remove('hidden'); play(bar, 'fade-in');
+        var ta = $('#input'); if (ta) ta.focus({ preventScroll: true });
+    }
+    function clearReply() { S.replyTo = null; var bar = $('#reply-bar'); if (bar) { bar.classList.add('hidden'); bar.innerHTML = ''; } }
+    function swipeReply(box) {                 // 말풍선을 왼쪽으로 밀었다 놓으면 답장 (카톡처럼)
+        var sx = 0, sy = 0, row = null, line = null, mode = '', dx = 0, ic = null;
+        box.addEventListener('touchstart', function (e) {
+            var b = e.target.closest('.bub:not(.typing)'); mode = ''; row = null;
+            if (!b || S.picking || e.touches.length > 1) return;
+            row = b.closest('[data-row]'); line = row && $('.line', row); if (!line) { row = null; return; }
+            sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; mode = 'wait';
+        }, { passive: true });
+        box.addEventListener('touchmove', function (e) {
+            if (!row || !mode) return;
+            var t = e.touches[0]; dx = t.clientX - sx; var dy = t.clientY - sy;
+            if (mode === 'wait') {
+                if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { mode = ''; return; }
+                if (dx > -12 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+                mode = 'drag'; line.style.transition = 'none';
+                ic = document.createElement('span'); ic.className = 'sw-ic'; ic.textContent = '↩'; row.appendChild(ic);
+            }
+            e.preventDefault();
+            var x = Math.max(-84, Math.min(0, dx));
+            line.style.transform = 'translateX(' + x + 'px)';
+            ic.style.opacity = Math.min(1, -x / 56); ic.classList.toggle('on', x <= -56);
+        }, { passive: false });
+        box.addEventListener('touchend', function () {
+            if (mode === 'drag' && line) {
+                var go = dx <= -56, l = line, r = row, i = ic;
+                l.style.transition = 'transform .2s ease-out'; l.style.transform = '';
+                if (i) { i.style.transition = 'opacity .2s'; i.style.opacity = 0; }
+                setTimeout(function () { l.style.transition = ''; if (i) i.remove(); }, 220);
+                if (go) { if (navigator.vibrate) navigator.vibrate(10); setReply(r.dataset.row); }
+            }
+            mode = ''; row = null; ic = null;
+        }, { passive: true });
+    }
+
     // rows → HTML (채팅 · 보관함 · 편지 답장에 같이 씀)
     function rowsHTML(rows, opts) {
         opts = opts || {};
@@ -755,7 +813,7 @@
             var retry = r.from === 'me' && S.failed[r.id] && !opts.noRead ? '<button type="button" class="retry" data-retry="1" aria-label="다시 요청">↻</button>' : '';
             out.push('<div class="row ' + r.from + (gap ? ' gap' : '') + '" data-row="' + esc(r.id) + '">' +
                 (r.from === 'ai' ? (head ? avatarHTML() : '<span class="av blank"></span>') : '') +
-                '<div class="col">' + (head ? '<div class="nm">' + esc(opts.aiLabel || aiName()) + '</div>' : '') +
+                '<div class="col">' + (head ? '<div class="nm">' + esc(opts.aiLabel || aiName()) + '</div>' : '') + rqHTML(r) +
                 '<div class="line">' + bubbleHTML(r, { tail: head || (r.from === 'me' && (!prev || prev.from !== 'me')) }) + meta + retry + '</div>' +
                 '</div></div>');
         });
@@ -835,6 +893,8 @@
         var m = { id: uid('m'), from: 'me', text: text, at: stamp() };
         if (img) { m.img = img.path; m.land = img.land; }
         if (stp) m.stamp = stp;
+        if (S.replyTo && findRow(S.replyTo)) m.re = S.replyTo;
+        clearReply();
         var oocOnly = !img && !stp && !stripOOC(text);
         m._pending = true;
         S.chat.chat.push(m);
@@ -1039,6 +1099,7 @@
         if (S.picking) return;
         var r = findRow(el.dataset.id); if (!r || r._pending) return;
         sheet(r.stamp ? '스탬프 · ' + r.stamp.mean : stripOOC(r.text) || (r.img ? '사진' : 'OOC'), [
+            { label: '↩ 답장', fn: function () { setReply(r.id); } },
             { label: r.fav ? '♡ 하트 빼기' : '♥ 하트', fn: function () { patchRow(r.id, function (x) { if (x.fav) delete x.fav; else x.fav = true; }, '하트'); } },
             r.stamp ? null : { label: '✎ 수정', fn: async function () {
                 var ko = r.tr && S.lang === 'ko';           // 자막이 한국어일 땐 보이는 한국어(해석)를 고침
@@ -3528,6 +3589,7 @@
             var eg = e.target.closest('[data-evgo]');
             if (eg && !S.picking) { var ev = (S.chat.events || []).filter(function (x) { return x.id === eg.dataset.evgo; })[0]; openCal(ev ? ev.date : null); return; }
             if (e.target.closest('#more')) { S.shown += 200; renderChat(); return; }
+            var rq = e.target.closest('[data-rq]'); if (rq && !S.picking) { jumpTo(rq.dataset.rq); return; }
             if (e.target.closest('[data-retry]')) { var row = e.target.closest('[data-row]'); if (row) { S.failed = {}; renderChat(); kick(); } return; }
             var st = e.target.closest('img.stamp-img[data-stamp]');
             if (st && st.src && !S.picking) { replayStamp(st); return; }
@@ -3543,6 +3605,8 @@
             }
         });
         longPress(log, '.bub:not(.typing)', bubbleMenu);
+        swipeReply(log);
+        $('#reply-bar').addEventListener('click', function (e) { if (e.target.closest('.rb-x')) clearReply(); else if (S.replyTo) jumpTo(S.replyTo); });
         $('#viewer').onclick = function () { this.classList.add('hidden'); };
         $('#btn-search').onclick = openSearch;
         $('#btn-menu').onclick = openChatMenu;

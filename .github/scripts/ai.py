@@ -418,12 +418,35 @@ def history(store, cfg, n=None, days=None):
     rows = [r for r in store['view'] if r['at'] >= cut][-n:]
     if not rows:                    # 며칠 쉬었다 와도 마지막 몇 마디는 보이게
         rows = store['view'][-6:]
+    ROW_BY_ID.clear()
+    ROW_BY_ID.update({r['id']: r for r in store['view']})
+    HIST_REFS.clear()                # 세이 말풍선에 #번호 → 쿄헤이가 [[답장: #번호]] 로 콕 집어 답할 수 있게
+    k = 0
+    for r in rows:
+        if r['from'] == 'me':
+            k += 1
+            HIST_REFS[str(k)] = r['id']
+    back = {v: f'#{k}' for k, v in HIST_REFS.items()}
+    return '\n'.join(history_line(cfg, r, back.get(r['id'])) for r in rows)
 
-    return '\n'.join(history_line(cfg, r) for r in rows)
+
+ROW_BY_ID, HIST_REFS = {}, {}
+REPLY_MARK = re.compile(r'\s*\[\[\s*답장\s*[:：]\s*#?\s*(\d+)\s*\]\]\s*')
+REPLY_RULE = ('- {user}이(가) 여러 개를 보냈는데 그중 앞쪽 것에 콕 집어 답하고 싶을 때처럼, 가끔(자연스러울 때만, 대부분은 안 붙여) '
+              '{user}의 특정 메시지에 답장 형태로 보낼 수 있어: 그 말풍선 맨 앞에 [[답장: #번호]]를 붙여 (번호는 대화에서 {user} 말 앞에 붙은 #번호). 화면엔 안 보이고 답장 표시로 바뀌어.\n')
 
 
-def history_line(cfg, r):
-    t = f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: "
+def quote_of(cfg, r):
+    """답장한 원래 말풍선을 짧게 (AI 가 읽는 대화용)"""
+    o = ROW_BY_ID.get(r.get('re') or '')
+    if not o:
+        return ''
+    body = ('(사진) ' if o.get('img') else '') + (f"(스탬프: {o['stamp'].get('mean') or '?'}) " if o.get('stamp') else '') + str(o.get('tr') or o.get('text') or '')
+    return f"(↪ {who(cfg, o)}의 '{clip(body.strip(), 40)}'에 대한 답장) "
+
+
+def history_line(cfg, r, ref=None):
+    t = f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}{' ' + ref if ref else ''}: " + (quote_of(cfg, r) if r.get('re') else '')
     if r.get('img'):
         return t + f"(사진을 보냄{' — 아래 첨부' if r.get('_new') else ''}) {r.get('text') or ''}".rstrip()
     if r.get('stamp'):
@@ -491,6 +514,7 @@ def fix_marks(text):
 
 
 def special(p):
+    p = REPLY_MARK.sub(' ', p).strip()
     return PHOTO.fullmatch(p) or STAMP.fullmatch(p)
 
 
@@ -575,7 +599,16 @@ def make_rows(cfg, text, at, model, stamps, extra=None):
     """AI 답 → 말풍선 rows. (스탬프: 뜻) 줄은 스탬프로 (맞는 게 없으면 뺌)"""
     out = []
     for b, tr in bubbles(cfg, text):
+        m = REPLY_MARK.search(b)
+        re_id = HIST_REFS.get(m.group(1)) if m else None
+        b = REPLY_MARK.sub(' ', b).strip()
+        if tr:
+            tr = REPLY_MARK.sub(' ', tr).strip() or None
+        if not b:
+            continue
         row = dict({'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model}, **(extra or {}))
+        if re_id:
+            row['re'] = re_id
         m = STAMP.fullmatch(b)
         if m:
             it = pick_stamp(stamps, m.group(1))
@@ -832,11 +865,15 @@ def bubbles(cfg, text):
     trs = []
     text = PHOTO.sub(lambda m: f'\n(사진: {m.group(1).strip()})\n', clean(take_tr(fix_marks(text), trs)))
     text = STAMP.sub(lambda m: f'\n(스탬프: {m.group(1).strip()})\n', text)
-    parts = []
+    parts, mark = [], ''
     for p in re.split(r'\n+', text):
         p = re.sub(rf'^{name}\s*[:：]\s*', '', p.strip()).strip().strip('"“”').strip()
+        if p and not REPLY_MARK.sub('', p).strip():   # [[답장: #n]] 만 남은 줄은 다음 말풍선에 붙임
+            mark = p.strip()
+            continue
         if p:
-            parts.append(p)
+            parts.append((mark + ' ' + p).strip() if mark else p)
+            mark = ''
     if C(cfg, 'one_sentence'):      # 말풍선 하나에 한 문장
         out = []
         for p in parts:
@@ -909,6 +946,7 @@ def make_chat(store, cfg):
               f"{names(cfg, NOTE_RULE)}\n"
               f"{names(cfg, EVENT_RULE)}\n"
               f"{stamp_rule(cfg, stamps)}"
+              f"{names(cfg, REPLY_RULE)}"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     if imgs:
         prompt += fix_josa(f'\n- {u}이(가) 사진을 보냈어 (첨부). 사진을 직접 보고 그 내용에 맞게 반응해.')

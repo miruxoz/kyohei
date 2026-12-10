@@ -881,3 +881,23 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .fd-rrow .fd-mpick { position: absolute; left: 60px; right: 16px; top: 100%; z-index: 4; }
 .fd-rbox { position: relative; }
 .fn-at { font-size: 24px; line-height: 1; color: #1d9bf0; font-weight: 800; }
+
+/* 채팅 답장 */
+.rq { display: flex; flex-direction: column; align-items: flex-start; max-width: 100%; margin: 2px 0 3px; padding: 5px 10px; border-radius: 12px; text-align: left;
+  background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--sub); font-size: 12px; line-height: 1.35; border-left: 3px solid var(--accent); }
+.rq b { font-weight: 700; color: var(--text); opacity: .8; }
+.rq span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.row.me .rq { align-self: flex-end; }
+.row { position: relative; }
+.line { will-change: transform; }
+.sw-ic { position: absolute; right: 6px; top: 50%; transform: translateY(-50%) scale(.85); width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font-size: 16px; opacity: 0; pointer-events: none; transition: transform .15s, background .15s; }
+.sw-ic.on { transform: translateY(-50%) scale(1.05); background: var(--accent); color: var(--accentText); }
+.reply-bar { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 10px; padding: 7px 8px 7px 12px; border-radius: 14px 14px 6px 6px;
+  background: var(--field); color: var(--text); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.reply-bar.hidden { display: none; }
+.rb-i { color: var(--sub); font-size: 15px; }
+.rb-b { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12px; line-height: 1.35; }
+.rb-b b { font-weight: 700; }
+.rb-b span { color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rb-x { flex: none; width: 26px; height: 26px; border-radius: 50%; color: var(--sub); font-size: 13px; }
