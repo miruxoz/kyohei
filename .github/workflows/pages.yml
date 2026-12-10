@@ -26,7 +26,7 @@ jobs:
       # 사이트에 필요한 파일만 (data/ 는 사이트로 내보내지 않음 — 앱은 GitHub API 로 읽음)
       - run: |
           mkdir _site
-          cp index.html style.css core.js theme.js app.js sw.js manifest.webmanifest _site/
+          cp index.html style.css core.js theme.js app.js qna.js sw.js manifest.webmanifest _site/
           cp -r icons _site/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
