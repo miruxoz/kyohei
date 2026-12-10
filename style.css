@@ -943,10 +943,10 @@ html.in-call, html.in-call body { overflow: hidden; }
 .cl-nm { font-size: 32px; font-weight: 500; letter-spacing: -.3px; line-height: 1.2; }
 .cl-st { margin-top: 6px; font-size: 18px; color: rgba(255,255,255,.62); font-variant-numeric: tabular-nums; }
 .cl-mid { flex: 1; min-height: 0; display: flex; align-items: center; padding: 18px 0; }
-.cl-sub { width: 100%; max-height: 100%; overflow-y: auto; padding: 14px 22px; background: rgba(60,46,56,.55); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+.cl-sub { width: 100%; max-height: 100%; overflow-y: auto; padding: 14px 22px;
   display: flex; flex-direction: column; gap: 14px; scrollbar-width: none; overscroll-behavior: contain; }
 .cl-sub::-webkit-scrollbar { display: none; }
-.cl-l { font-size: 17px; line-height: 1.55; max-width: 86%; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.cl-l { text-shadow: 0 1px 6px rgba(0,0,0,.35); font-size: 17px; line-height: 1.55; max-width: 86%; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 .cl-l.new { animation: cl-line .35s ease; }
 .cl-l.ai { align-self: flex-start; color: rgba(255,255,255,.92); }
 .cl-l.me { align-self: flex-end; text-align: right; color: #d8a3b5; }
@@ -997,6 +997,7 @@ html.in-call, html.in-call body { overflow: hidden; }
 .ctx-h .cr-i { background: rgba(255,255,255,.14); color: #fff; }
 .ctx-h b { display: block; font-size: 16px; font-weight: 600; }
 .ctx-h small { font-size: 13px; color: rgba(255,255,255,.6); font-variant-numeric: tabular-nums; }
+.ctx-l .cl-l { text-shadow: none; }
 .ctx-l { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px; display: flex; flex-direction: column; gap: 14px; overscroll-behavior: contain; }
 .ctx-b { display: flex; gap: 10px; padding: 10px 16px 0; }
 .sheet .ctx-b button { flex: 1; width: auto; text-align: center; padding: 13px 10px; border-radius: 14px; font-size: 15px; background: rgba(255,255,255,.12); color: #fff; }
