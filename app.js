@@ -1659,6 +1659,20 @@
             myRt: ps.some(function (x) { return x.rt === p.id && x.acc === 'me'; }), myLike: !!(p.likes || {}).me
         };
     }
+    function feedBig(p) {                      // 글 하나 크게 (눌러서 들어간 화면)
+        var a = accInfo(p.acc, p), q = p.quote ? feedPost(p.quote) : null, c = feedCounts(p), d = p.at;
+        return '<article class="fp big" data-fp="' + esc(p.id) + '"><div class="fp-bh">' + feedAv(a) + '<div class="fp-bn"><div class="fp-h"><b>' + esc(a.name) + '</b>' +
+            (a.lock ? '<span class="fp-lock">' + ico('lock') + '</span>' : '') + '</div><span class="fp-hd">@' + esc(a.handle) + '</span></div></div>' +
+            (p.text ? feedText(p) : '') +
+            (p.photo ? '<span class="pcard' + (/풍경|노을|하늘|바다|창밖|거리|야경|경기장|체육관/.test(p.photo) ? ' land' : '') + '"><span class="cam">📷</span><span class="cap">' + fmt(p.photo) + '</span></span>' : '') +
+            (p.img ? '<span class="pic loading fp-pic"><img alt="사진" data-src="' + esc(p.img) + '"></span>' : '') +
+            (q ? '<div class="fp-q" data-fp="' + esc(q.id) + '"><div class="fp-h">' + feedAv(accInfo(q.acc, q), 'xs') + '<b>' + esc(accInfo(q.acc, q).name) + '</b><span class="fp-hd">@' + esc(accInfo(q.acc, q).handle) + '</span></div>' + (q.text ? feedText(q) : '') + '</div>' : '') +
+            '<div class="fp-time">' + esc(timeLabel(d)) + ' · ' + (+d.slice(0, 4)) + '. ' + (+d.slice(5, 7)) + '. ' + (+d.slice(8, 10)) + '.</div>' +
+            '<div class="fp-act big"><button type="button" data-fre' + (feedCanReply(p) ? '' : ' disabled') + '>' + ico('reply') + '<span>' + feedNum(c.re) + '</span></button>' +
+            '<button type="button" data-frt class="' + (c.myRt ? 'on' : '') + '"' + (feedCanRt(p) ? '' : ' disabled') + '>' + ico('rt') + '<span>' + feedNum(c.rt) + '</span></button>' +
+            '<button type="button" data-flike class="' + (c.myLike ? 'on' : '') + '">' + ico('heart') + '<span>' + feedNum(c.like) + '</span></button>' +
+            '<button type="button" data-fbm class="' + (p.bm ? 'on' : '') + '" aria-label="북마크">' + ico('bm') + '</button></div></article>';
+    }
     function feedCard(p, opt) {
         opt = opt || {};
         var a = accInfo(p.acc, p), q = p.quote ? feedPost(p.quote) : null, c = feedCounts(p);
@@ -1691,17 +1705,17 @@
         var me = $('#feed-me');
         me.classList.toggle('hidden', !!v);
         if (!v) { me.innerHTML = feedAv(accInfo('me'), 'sm'); loadPics(me); }
-        $('#feed-title').textContent = !v ? '' : v.t === 'bm' ? '북마크' : v.t === 'post' ? '게시물' : '';
+        $('#feed-title').textContent = !v ? '' : v.t === 'bm' ? '북마크' : v.t === 'post' ? '게시물' : v.t === 'fol' ? accInfo(v.id).name : '';
         $('#feed-new').classList.toggle('hidden', !!(v && v.t === 'post'));
     }
     function renderFeed() {
         var box = $('#feed'); if (!box) return;
         var keep = $('#fd-in', box) ? $('#fd-in', box).value : '';
         var v = S.feedView, posts = feedOf().posts, html = '';
-        if (v && v.t === 'post' && !feedPost(v.id)) { S.feedView = v = S.feedStack.pop() || null; }
+        if (v && v.t === 'post' && !feedPost(v.id)) { S.feedView = v = (S.feedStack.pop() || {}).v || null; }
         feedTop(v);
         if (!v) {
-            html = '<div class="fd-bar"><button type="button" class="fd-wake" id="fd-wake">' + (S.feedBusy.tick ? '<span class="typing-dots"><i></i><i></i><i></i></span> 불러오는 중' : '✨ 새 소식 불러오기') + '</button></div>';
+            html = S.feedBusy.tick ? '<div class="fd-bar"><span class="typing-dots"><i></i><i></i><i></i></span> 새 소식 불러오는 중…</div>' : '';
             var roots = posts.filter(function (p) { return !p.reply_to; }).slice().reverse();
             html += roots.length ? roots.slice(0, 150).map(function (p) { return feedItem(p); }).join('') : '<div class="empty">아직 글이 없어요<br><small>' + esc(shortAi()) + '와 선수들이 하루에 몇 번씩 글을 올려요</small></div>';
         } else if (v.t === 'bm') {
@@ -1709,21 +1723,47 @@
             html = bms.length ? bms.map(function (p) { return feedCard(p); }).join('') : '<div class="empty">북마크한 글이 없어요<br><small>글 아래 🔖 를 누르면 여기 모여요</small></div>';
         } else if (v.t === 'acc') {
             html = feedProfile(v.id, posts);
+        } else if (v.t === 'fol') {
+            html = feedFolList(v.id, v.tab);
         } else {
             var p = feedPost(v.id), root = feedRoot(p) || p, ids = {}; ids[root.id] = 1;
             var thread = posts.filter(function (x) { if (x.reply_to && ids[x.reply_to]) { ids[x.id] = 1; return true; } return false; });
-            html = feedCard(root, { big: true }) + '<div class="fd-th">' + thread.map(function (x) { return feedCard(x, { showTo: x.reply_to !== root.id }); }).join('') + '</div>';
             var tgt = S.feedTo && feedPost(S.feedTo) && ids[S.feedTo] ? feedPost(S.feedTo) : root;
+            html = feedBig(root);
+            if (feedCanReply(root)) html += '<div class="fd-rbox">' + (tgt.id !== root.id ? '<div class="fd-to">@' + esc(accInfo(tgt.acc, tgt).handle) + ' 님에게 보내는 답글 <button type="button" data-fto-x>✕</button></div>' : '') +
+                '<div class="fd-rrow">' + feedAv(accInfo('me'), 'sm') + '<textarea id="fd-in" rows="1" placeholder="답글 게시하기"></textarea><button type="button" class="fd-rsend" id="fd-send">답글</button></div></div>';
+            else html += '<div class="fd-note">본계 글에는 좋아요·재게시만 할 수 있어요</div>';
             if (S.feedBusy[root.id]) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> 답글 기다리는 중…</div>';
-            if (feedCanReply(root)) html += '<div class="fd-to">' + (tgt.id !== root.id ? '@' + esc(accInfo(tgt.acc, tgt).handle) + ' 님에게 답글 <button type="button" data-fto-x>✕</button>' : '') + '</div>' +
-                '<div class="reply-box fd-reply"><textarea class="in" id="fd-in" rows="2" placeholder="답글 게시하기"></textarea><button type="button" class="btn main" id="fd-send">답글</button></div>';
-            else html += '<div class="thread-end">본계 글에는 좋아요·리트윗만 할 수 있어요</div>';
+            html += '<div class="fd-th">' + thread.map(function (x) { return feedCard(x, { showTo: x.reply_to !== root.id }); }).join('') + '</div>';
         }
         box.innerHTML = html;
         loadPics(box);
-        var ta = $('#fd-in', box); if (ta) { ta.value = keep; autoGrow(ta); ta.addEventListener('input', function () { autoGrow(ta); }); }
+        var ta = $('#fd-in', box);
+        if (ta) {
+            var sync = function () { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; $('#fd-send', box).classList.toggle('on', !!ta.value.trim()); };
+            ta.value = keep; sync(); ta.addEventListener('input', sync);
+        }
     }
     S.profTab = 'posts';
+    function folLists(id) {                    // 앱 속 계정끼리 누가 누구를 팔로우하는지 (나머지는 숫자로만)
+        var cast = castList().map(function (c) { return c.id; }), others = cast.filter(function (x) { return x !== id; });
+        if (id === 'me') return { following: ['kmain', 'ksub'].concat(cast), followers: ['ksub'].concat(cast) };
+        if (id === 'ksub') return { following: ['me'].concat(cast), followers: ['me'].concat(cast) };
+        if (id === 'kmain') return { following: cast, followers: ['ksub', 'me'].concat(cast) };
+        return { following: ['kmain', 'ksub'].concat(others), followers: ['kmain', 'ksub', 'me'].concat(others) };
+    }
+    function feedFolList(id, tab) {
+        var a = accInfo(id), list = folLists(id)[tab] || [], total = tab === 'following' ? a.following : a.followers, mine = folLists('me').following;
+        var rest = Math.max(0, total - list.length);
+        return '<div class="fd-ftabs">' + [['followers', '팔로워'], ['following', '팔로잉']].map(function (x) {
+            return '<button type="button" data-ftab="' + x[0] + '" class="' + (tab === x[0] ? 'on' : '') + '">' + x[1] + '</button>';
+        }).join('') + '</div>' + list.map(function (k) {
+            var b = accInfo(k);
+            return '<div class="fd-urow" data-facc="' + esc(k) + '">' + feedAv(b) + '<div class="fd-ub"><div class="fd-uh"><div class="fd-un"><b>' + esc(b.name) + '</b>' + (b.lock ? '<span class="fp-lock">' + ico('lock') + '</span>' : '') +
+                '</div>' + (k === 'me' ? '' : '<span class="fd-pill sm' + (mine.indexOf(k) >= 0 ? '' : ' dark') + '">' + (mine.indexOf(k) >= 0 ? '팔로잉' : '팔로우') + '</span>') + '</div>' +
+                '<div class="fp-hd">@' + esc(b.handle) + '</div>' + (b.bio ? '<div class="fd-ubio">' + fmt(b.bio) + '</div>' : '') + '</div></div>';
+        }).join('') + (rest ? '<div class="fd-note">외 ' + feedNum(rest) + '명</div>' : list.length ? '' : '<div class="empty">아직 없어요</div>');
+    }
     function feedProfile(id, posts) {
         var a = accInfo(id), mine = posts.filter(function (p) { return p.acc === id; });
         var pin = a.pin && feedPost(a.pin) && feedPost(a.pin).acc === id ? feedPost(a.pin) : null;
@@ -1741,21 +1781,29 @@
             (a.bio ? '<div class="fd-bio">' + fmt(a.bio) + '</div>' : '') +
             ((a.loc || link || a.joined) ? '<div class="fd-meta">' + (a.loc ? '<span>📍 ' + esc(a.loc) + '</span>' : '') +
                 (link ? '<span class="fd-link">🔗 ' + esc(link) + '</span>' : '') + (a.joined ? '<span>📅 ' + esc(a.joined) + '에 가입함</span>' : '') + '</div>' : '') +
-            '<div class="fd-fol"><span><b>' + feedNum(a.following) + '</b> 팔로잉</span><span><b>' + feedNum(a.followers) + '</b> 팔로워</span></div>' +
+            '<div class="fd-fol"><button type="button" data-ffol="following"><b>' + feedNum(a.following) + '</b> 팔로잉</button><button type="button" data-ffol="followers"><b>' + feedNum(a.followers) + '</b> 팔로워</button></div>' +
             '<div class="fd-pbtns">' + (id === 'me' ? '' : '<span class="fd-pill on">팔로잉</span>') + '<button type="button" class="fd-pill" id="fd-edit">프로필 수정</button></div>' +
             (a.lock && id !== 'me' ? '<div class="fd-pc">🔒 ' + esc(userName()) + '와 선수들만 볼 수 있는 계정</div>' : '') +
             '<div class="fd-ptabs">' + tabs.map(function (x) { return '<button type="button" data-ptab="' + x[0] + '" class="' + (t === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
             (t === 'posts' && pin ? feedCard(pin, { pinned: true }) : '') +
             (list.length ? list.map(function (p) { return t === 'replies' ? feedCard(p, { showTo: true }) : feedItem(p); }).join('') : (t === 'posts' && pin ? '' : '<div class="empty">아직 없어요</div>'));
     }
-    function feedGo(v) { closeDrawer(); S.feedStack.push(S.feedView); S.feedView = v; S.feedTo = null; if (v && v.t === 'acc') S.profTab = 'posts'; renderFeed(); $('#feed').scrollTop = 0; }
-    function feedBack() { S.feedView = S.feedStack.pop() || null; S.feedTo = null; renderFeed(); }
+    function feedGo(v) {
+        closeDrawer(); S.feedStack.push({ v: S.feedView, y: $('#feed').scrollTop }); S.feedView = v; S.feedTo = null;
+        if (v && v.t === 'acc') S.profTab = 'posts';
+        renderFeed(); $('#feed').scrollTop = 0; play($('#feed'), 'push-in');
+    }
+    function feedBack(noAnim) {
+        var last = S.feedStack.pop() || { v: null, y: 0 };
+        S.feedView = last.v || null; S.feedTo = null; renderFeed(); $('#feed').scrollTop = last.y || 0;
+        if (!noAnim) play($('#feed'), 'pop-in');
+    }
     // 옆 메뉴 (왼쪽 위 프사 · 왼쪽 끝에서 오른쪽으로 밀기)
     function openDrawer() {
         var d = $('#feed-drawer'), a = accInfo('me');
         $('.fdw-p', d).innerHTML = '<div class="fdw-top">' + feedAv(a, 'md') + '</div><button type="button" class="fdw-me" data-dw="prof"><b>' + esc(a.name) + '</b>' +
             (a.lock ? '<span class="fp-lock">' + ico('lock') + '</span>' : '') + '<small>@' + esc(a.handle) + '</small></button>' +
-            '<div class="fd-fol"><span><b>' + feedNum(a.following) + '</b> 팔로잉</span><span><b>' + feedNum(a.followers) + '</b> 팔로워</span></div>' +
+            '<div class="fd-fol"><button type="button" data-dw="following"><b>' + feedNum(a.following) + '</b> 팔로잉</button><button type="button" data-dw="followers"><b>' + feedNum(a.followers) + '</b> 팔로워</button></div>' +
             '<div class="fdw-menu"><button type="button" data-dw="prof">' + ico('profile') + '<span>프로필</span></button>' +
             '<button type="button" data-dw="bm">' + ico('bm') + '<span>북마크</span></button>' +
             '<button type="button" data-dw="cast">' + ico('cast') + '<span>등장인물 설정</span></button>' +
@@ -1774,17 +1822,59 @@
         var k = b.dataset.dw || 'prof';
         if (k === 'prof') return feedGo({ t: 'acc', id: 'me' });
         if (k === 'bm') return feedGo({ t: 'bm' });
+        if (k === 'following' || k === 'followers') return feedGo({ t: 'fol', id: 'me', tab: k });
         if (k === 'lang') { S.feedLang = S.feedLang === 'ko' ? 'ja' : 'ko'; localStorage.setItem('feed_lang', S.feedLang); renderFeed(); openDrawer(); return; }
         closeDrawer();
         if (k === 'cast') { S.setPage = 'cast'; go('settings'); renderSettings(); }
         if (k === 'set') { S.setPage = null; go('settings'); renderSettings(); }
     }
-    function swipeDrawer(el) {                 // 왼쪽 끝에서 오른쪽으로 쓱 → 메뉴 / 메뉴에서 왼쪽으로 쓱 → 닫기
-        var sx = 0, sy = 0, from = false;
-        el.addEventListener('touchstart', function (e) { var t = e.touches[0]; sx = t.clientX; sy = t.clientY; from = sx < 28 && !S.feedView; }, { passive: true });
+    function swipeDrawer(el) {                 // 왼쪽 끝에서 오른쪽으로 쓱: 첫 화면 = 메뉴 · 다른 화면 = 뒤로 (아이폰처럼 손가락 따라옴)
+        var feed = $('#feed'), sx = 0, sy = 0, mode = '', dx = 0;
+        el.addEventListener('touchstart', function (e) {
+            var t = e.touches[0]; sx = t.clientX; sy = t.clientY; dx = 0;
+            mode = sx < 30 && $('#feed-drawer').classList.contains('hidden') && $('#modal').classList.contains('hidden') ? (S.feedView ? 'back' : 'menu') : '';
+        }, { passive: true });
+        el.addEventListener('touchmove', function (e) {
+            if (mode !== 'back' && mode !== 'drag') return;
+            var t = e.touches[0]; dx = t.clientX - sx;
+            if (mode === 'back') { if (Math.abs(t.clientY - sy) > Math.abs(dx)) { mode = ''; return; } if (dx < 8) return; mode = 'drag'; feed.style.transition = 'none'; }
+            e.preventDefault();
+            feed.style.transform = 'translateX(' + Math.max(0, dx) + 'px)'; feed.style.boxShadow = '-8px 0 24px rgba(0,0,0,.08)';
+        }, { passive: false });
         el.addEventListener('touchend', function (e) {
-            var t = e.changedTouches[0], dx = t.clientX - sx, dy = Math.abs(t.clientY - sy);
-            if (from && dx > 50 && dy < 60) openDrawer();
+            var t = e.changedTouches[0], ddx = t.clientX - sx, dy = Math.abs(t.clientY - sy);
+            if (mode === 'menu' && ddx > 50 && dy < 60) openDrawer();
+            if (mode === 'drag') {
+                var go = ddx > Math.min(110, feed.clientWidth * .3);
+                feed.style.transition = 'transform .2s ease-out';
+                feed.style.transform = go ? 'translateX(100%)' : 'translateX(0)';
+                setTimeout(function () {
+                    feed.style.transition = 'none'; feed.style.transform = ''; feed.style.boxShadow = '';
+                    if (go) { feedBack(true); play(feed, 'pop-in'); }
+                    setTimeout(function () { feed.style.transition = ''; }, 30);
+                }, 200);
+            }
+            mode = '';
+        }, { passive: true });
+        // 첫 화면 맨 위에서 아래로 당겼다 놓으면 새로고침
+        var py = 0, pulling = false, pd = 0, ptr = $('#feed-ptr');
+        feed.addEventListener('touchstart', function (e) { pulling = !S.feedView && feed.scrollTop <= 0 && e.touches[0].clientX >= 30; py = e.touches[0].clientY; pd = 0; }, { passive: true });
+        feed.addEventListener('touchmove', function (e) {
+            if (!pulling) return;
+            pd = e.touches[0].clientY - py;
+            if (pd <= 0 || feed.scrollTop > 0) { pd = 0; feed.style.transform = ''; ptr.style.opacity = 0; return; }
+            e.preventDefault();
+            var h = Math.min(90, pd * .45);
+            feed.style.transition = 'none'; feed.style.transform = 'translateY(' + h + 'px)';
+            ptr.style.opacity = Math.min(1, h / 50); ptr.style.transform = 'translateX(-50%) rotate(' + (h * 5) + 'deg)'; ptr.classList.toggle('ready', h >= 55);
+        }, { passive: false });
+        feed.addEventListener('touchend', function () {
+            if (!pulling) return; pulling = false;
+            var h = Math.min(90, pd * .45);
+            feed.style.transition = 'transform .25s ease-out';
+            if (h >= 55) { feed.style.transform = 'translateY(56px)'; ptr.classList.add('spin'); feedRefresh().then(done); }
+            else done();
+            function done() { feed.style.transform = ''; ptr.style.opacity = 0; ptr.classList.remove('spin', 'ready'); setTimeout(function () { feed.style.transition = ''; }, 260); }
         }, { passive: true });
         var d = $('#feed-drawer'), dsx = 0;
         d.addEventListener('touchstart', function (e) { dsx = e.touches[0].clientX; }, { passive: true });
@@ -1866,6 +1956,13 @@
             else toast('반응을 못 받았어요. GitHub → Actions → ai 기록을 확인해 주세요', 4500);
         } catch (e) { toast(errText(e), 3500); }
         delete S.feedBusy[key]; renderFeed(); clearNotices();
+    }
+    var FEED_PULL_GAP = 30 * 60000;           // 당겨서 새로고침: 마지막으로 새 글이 생긴 뒤 30분 지났을 때만 AI 를 부름 (한도 아끼기)
+    async function feedRefresh() {
+        try { var r = await Core.readJSON(CHAT, EMPTY()); adopt(r.data); } catch (e) { toast(errText(e), 3000); }
+        var ticks = (S.chat.feed || {}).ticks || [], last = ticks.length ? new Date(ticks[ticks.length - 1]).getTime() : 0;
+        renderFeed();
+        if (Date.now() - last >= FEED_PULL_GAP) feedWake();
     }
     async function feedWake() {
         if (S.feedBusy.tick) return;
@@ -1952,10 +2049,11 @@
     }
     function feedClick(e) {
         var t = e.target, b, card = t.closest('[data-fp]');
-        if (t.closest('#fd-wake')) return feedWake();
         if (t.closest('#fd-edit')) return feedEditProfile(S.feedView.id);
         if (t.closest('[data-fback]')) return feedBack();
         if ((b = t.closest('[data-ptab]'))) { S.profTab = b.dataset.ptab; renderFeed(); return; }
+        if ((b = t.closest('[data-ffol]'))) return feedGo({ t: 'fol', id: S.feedView.id, tab: b.dataset.ffol });
+        if ((b = t.closest('[data-ftab]'))) { S.feedView = Object.assign({}, S.feedView, { tab: b.dataset.ftab }); renderFeed(); return; }
         if (t.closest('#fd-send')) return feedReply();
         if (t.closest('[data-fto-x]')) { S.feedTo = null; renderFeed(); return; }
         if ((b = t.closest('[data-facc]'))) { if (!(S.feedView && S.feedView.t === 'acc' && S.feedView.id === b.dataset.facc)) feedGo({ t: 'acc', id: b.dataset.facc }); return; }

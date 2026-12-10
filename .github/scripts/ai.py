@@ -1382,10 +1382,14 @@ def feed_lines(store, cfg, posts, n=30):
 
 FEED_RULE = '''# 계정과 규칙
 - kmain = {ai} 본계. 프로 선수로서 팬들도 보는 공개 계정. 경기·훈련·팀·밥·일상, 팬에게 인사 같은 글. {user} 얘기나 연애 티는 절대 내지 마 (팬들은 아직 몰라).
+  본계도 존댓말(です·ます) 말고 {ai} 평소 성격 그대로 반말(タメ口)로 써. tr 한국어도 반말. 팬한테 답할 때도 반말.
 - ksub = {ai} 뒷계. 잠금 계정이라 {user}와 선수들(등장인물)만 봐. 속마음, {user} 얘기, 투정, 혼잣말 다 돼. {user}에게 답글은 무조건 ksub 로.
 - 선수들 계정(등장인물 id)도 공개 계정이야. 거기서도 {user}와 {ai}의 연애 얘기는 하지 마. 놀리는 건 ksub 글의 답글에서만.
 - me = {user}. {user}의 글이나 행동은 절대 지어내지 마.
-- fan = 이름 없는 팬. 공개 글(kmain·선수 글)에만 답글을 달 수 있어. ksub·{user} 글엔 못 달아. name 에 일본 팬다운 닉네임.
+- fan = 이름 없는 팬. 공개 글(kmain·선수 글)에만 답글을 달 수 있어. ksub·{user} 글엔 못 달아. name 에 일본 팬다운 닉네임 (매번 새로, 다양하게).
+- 팬들은 한 명 한 명 다른 사람이야. 말투·길이·나이대·텐션을 전부 다르게: 정중한 존댓말 팬, 반말로 친근한 팬, 이모지·느낌표 범벅인 팬, 한 단어 감탄만 하는 팬,
+  배구 기술 얘기하는 고인물 팬, 오타쿠 말투, 사투리, 서툰 일본어를 쓰는 해외 팬, 짧은 드립 치는 팬 등. 같은 표현(お疲れ様です! 같은 것)을 여러 팬이 되풀이하지 마.
+  tr 도 그 팬 말투 그대로 살려서 (존댓말 팬은 존댓말, 반말 팬은 반말).
 - 등장인물 카드에 없는 사람은 이름을 붙여서 지어내지 마. 선수들은 카드의 성격·말투를 꼭 지켜.
 - 글은 짧게 (1~3문장, 140자 이내). 실제 SNS처럼 자연스럽게. 해시태그는 가끔만.
 - text 는 일본어. tr 은 그 글의 자연스러운 한국어 (번역투 말고 그 사람 말투를 살려서, 이모지·카오모지는 그대로).
@@ -1513,7 +1517,7 @@ def feed_build(store, cfg, text, refs, model, kind):
     times, cur = [], now()
     for _ in range(len(add) + len(likes)):
         times.append(stamp(cur))
-        cur -= timedelta(minutes=random.randint(2, 9), seconds=random.randint(0, 59)) if kind == 'tick' else timedelta(seconds=random.randint(3, 20))
+        cur -= timedelta(minutes=random.randint(1, 3), seconds=random.randint(0, 59)) if kind == 'tick' else timedelta(seconds=random.randint(3, 20))
     times.reverse()
     for x, ts in zip(add + likes, times):
         if isinstance(x, list):

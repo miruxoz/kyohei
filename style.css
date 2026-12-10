@@ -713,8 +713,14 @@ img[data-stamp]:not([src]) { visibility: hidden; }
   background: var(--accent); color: var(--accentText); box-shadow: 0 6px 18px rgba(0,0,0,.22); }
 .feed-fab svg.i { width: 26px; height: 26px; stroke-width: 2.2; }
 .feed-fab.hidden { display: none; }
-.fd-bar { display: flex; justify-content: center; padding: 8px 0; border-bottom: 1px solid var(--fd-sep); }
-.fd-wake { font-size: 13px; color: var(--fd-sub); padding: 4px 12px; border-radius: 999px; }
+.fd-bar { display: flex; justify-content: center; align-items: center; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--fd-sep); font-size: 13px; color: var(--fd-sub); }
+/* 당겨서 새로고침 */
+.fd-ptr { position: absolute; left: 50%; top: calc(var(--safe-t) + 62px); z-index: 1; width: 26px; height: 26px; margin-top: 0; border-radius: 50%; opacity: 0; pointer-events: none;
+  border: 2.5px solid var(--fd-sep); border-top-color: var(--accent); transform: translateX(-50%); }
+.fd-ptr.ready { border-color: var(--accent); border-top-color: var(--fd-sep); }
+.fd-ptr.spin { animation: fdSpin .7s linear infinite; opacity: 1 !important; }
+@keyframes fdSpin { from { transform: translateX(-50%) rotate(0); } to { transform: translateX(-50%) rotate(360deg); } }
+#feed { position: relative; z-index: 2; will-change: transform; }
 .fd-av { flex: none; width: 42px; height: 42px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; font-weight: 700; color: #4a4a4a; font-size: 17px; }
 .fd-av img { width: 100%; height: 100%; object-fit: cover; }
 .fd-av.sm { width: 34px; height: 34px; font-size: 14px; }
@@ -757,6 +763,38 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .fd-reply { margin: 12px 12px 0; }
 .fd-reply textarea { background: #f7f9f9; }
 #feed .wait, #feed .thread-end { margin: 12px 16px; }
+/* 글 상세 (크게) */
+.fp.big { display: block; padding: 12px 16px 0; }
+.fp-bh { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.fp-bn { min-width: 0; display: flex; flex-direction: column; }
+.fp-bn .fp-hd { font-size: 15px; }
+.fp-bn .fp-h b { max-width: none; }
+.fp-time { margin-top: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--fd-sep); color: var(--fd-sub); font-size: 15px; }
+.fp-act.big { margin: 0 -8px; padding: 4px 0; border-bottom: 1px solid var(--fd-sep); }
+.fp-act.big button svg.i { width: 22px; height: 22px; }
+.fd-rbox { padding: 10px 16px; border-bottom: 1px solid var(--fd-sep); }
+.fd-rbox .fd-to { margin: 0 0 8px 44px; }
+.fd-rrow { display: flex; align-items: flex-end; gap: 10px; }
+.fd-rrow textarea { flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: #eff3f4; color: var(--fd-text); border-radius: 20px; padding: 9px 16px;
+  font: inherit; font-size: 15px; line-height: 1.35; max-height: 160px; }
+.fd-rrow textarea::placeholder { color: var(--fd-sub); }
+.fd-rsend { display: none; flex: none; padding: 8px 16px; border-radius: 999px; background: var(--accent); color: var(--accentText); font-weight: 700; font-size: 14px; }
+.fd-rsend.on { display: block; }
+.fd-note { padding: 14px 16px; text-align: center; color: var(--fd-sub); font-size: 13px; border-bottom: 1px solid var(--fd-sep); }
+/* 팔로워/팔로잉 목록 */
+.fd-ftabs { display: flex; border-bottom: 1px solid var(--fd-sep); }
+.fd-ftabs button { flex: 1; padding: 14px 0 12px; font-size: 15px; color: var(--fd-sub); font-weight: 600; position: relative; }
+.fd-ftabs button.on { color: var(--fd-text); font-weight: 700; }
+.fd-ftabs button.on::after { content: ''; position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); width: 56px; height: 4px; border-radius: 2px; background: var(--accent); }
+.fd-urow { display: flex; gap: 10px; padding: 12px 16px; }
+.fd-ub { flex: 1; min-width: 0; }
+.fd-uh { display: flex; align-items: center; gap: 8px; }
+.fd-un { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow: hidden; }
+.fd-un b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.fd-pill.sm { flex: none; padding: 6px 16px; font-size: 14px; }
+.fd-pill.dark { background: var(--fd-text); color: #fff; border-color: var(--fd-text); }
+.fd-ubio { margin-top: 4px; font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
+.fd-fol button { color: inherit; font: inherit; padding: 0; }
 /* 프로필 */
 .fd-prof { border-bottom: 1px solid var(--fd-sep); }
 .fd-head { position: relative; height: calc(var(--safe-t) + 130px); }
