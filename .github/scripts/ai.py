@@ -518,10 +518,26 @@ def cm_line(cfg, c):
     return f"{who(cfg, c)}: {t}"
 
 
-def cm_stamp_rule(cfg, stamps):
+def cm_focus(cfg, cms):
+    """답댓은 마지막 댓글에 — 스탬프만 보냈으면 그 기분에 바로 반응하게 콕 집어 줌"""
+    c = cms[-1] if cms else None
+    if not c or c.get('from') != 'me':
+        return ''
+    out = '- 앞의 글·답 내용을 다시 길게 얘기하지 말고, {user}의 마지막 댓글에 바로 답해.\n'
+    if c.get('stamp'):
+        mean = str(c['stamp'].get('mean') or '').strip() or '?'
+        if str(c.get('text') or '').strip():
+            out += f"- {{user}}이(가) 마지막 댓글에 '{mean}' 스탬프도 같이 붙였어. 그 기분까지 같이 받아 줘.\n"
+        else:
+            out += (f"- {{user}}이(가) 방금 글 없이 '{mean}' 스탬프만 보냈어. 바로 위 네 말을 보고 보인 반응이야. "
+                    "이 기분에 바로 반응해 (삐지거나 화났으면 달래 주고, 웃으면 같이 웃고, 하트면 설레하고).\n")
+    return names(cfg, out)
+
+
+def cm_stamp_rule(cfg, stamps, cms=None):
     means = list(dict.fromkeys(str(it.get('mean') or '').strip() for it in stamps if str(it.get('mean') or '').strip()))[:80]
     got = fix_josa(names(cfg, CM_STAMP_GOT))
-    return (names(cfg, CM_STAMP_RULE.replace('{list}', ', '.join(means))) + '\n' if means else '') + got + '\n'
+    return (names(cfg, CM_STAMP_RULE.replace('{list}', ', '.join(means))) + '\n' if means else '') + got + '\n' + cm_focus(cfg, cms or [])
 
 
 def take_stamp(text, stamps):
@@ -1116,7 +1132,7 @@ def make_reply(store, cfg, day):
     stamps = ai_stamps()
     prompt = (fix_josa(f"{date_label(day)}에 네가 쓴 편지와, {C(cfg, 'user_name')}이(가) 거기에 단 답장이야. 마지막 답장에 답글을 써.\n\n") +
               f"# 네 편지\n{lt['body']}\n\n# 답장\n{thread}\n\n"
-              f"# 쓰는 법\n{names(cfg, P(cfg, 'reply', '짧은 추신. 2~5문장.'))}\n{names(cfg, LETTER_TR)}\n- 본문만.\n" + cm_stamp_rule(cfg, stamps))
+              f"# 쓰는 법\n{names(cfg, P(cfg, 'reply', '짧은 추신. 2~5문장.'))}\n{names(cfg, LETTER_TR)}\n- 본문만.\n" + cm_stamp_rule(cfg, stamps, reps))
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'letter'))
     text, st = take_stamp(re.sub(r'\*[^*\n]+\*', '', text).strip(), stamps)
@@ -1154,7 +1170,7 @@ def make_note(store, cfg, nid):
               f"# 댓글\n{thread}\n\n"
               f"# 이번에 쓸 것\n{what}\n"
               f"- 평소 채팅하듯 {u}에게 하는 말로, 한국어로만. 1~3문장, 댓글 본문만.\n"
-              "- 네 혼잣말 메모를 들켰다면 그에 맞게 (당황하거나, 뻔뻔하거나, 네 성격대로).\n" + cm_stamp_rule(cfg, stamps))
+              "- 네 혼잣말 메모를 들켰다면 그에 맞게 (당황하거나, 뻔뻔하거나, 네 성격대로).\n" + cm_stamp_rule(cfg, stamps, cms))
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
     text, _, _ = take_tags(text)
@@ -1200,7 +1216,7 @@ def make_qna(store, cfg, day):
         return None
     thread = '\n'.join(cm_line(cfg, c) for c in cms)
     stamps = ai_stamps()
-    rule = rule.replace('스탬프·사진', '사진') + '\n' + cm_stamp_rule(cfg, stamps)
+    rule = rule.replace('스탬프·사진', '사진') + '\n' + cm_stamp_rule(cfg, stamps, cms)
     prompt = (head + f"# 오늘의 질문\n{e['q']}\n\n# 네 답\n{e['ai'].get('text') or ''}\n\n"
               f"# {u}의 답\n{(e.get('me') or {}).get('text') or ''}\n\n# 댓글\n{thread}\n\n"
               f"# 이번에 쓸 것\n{fix_josa(u + '이(가) 단 마지막 댓글')}에 답댓. 평소 채팅하듯 1~3문장.\n" + rule)
@@ -1238,7 +1254,7 @@ def make_diary(store, cfg, day):
             return None
         thread = '\n'.join(cm_line(cfg, c) for c in cms)
         stamps = ai_stamps()
-        rule = rule.replace('스탬프·사진', '사진') + cm_stamp_rule(cfg, stamps)
+        rule = rule.replace('스탬프·사진', '사진') + cm_stamp_rule(cfg, stamps, cms)
         prompt = (fix_josa(f"{date_label(day)}에 네가 혼자 쓴 일기를 {u}이(가) 몰래 보고 댓글을 달았어.\n\n") +
                   f"# 네 일기\n{e.get('body') or ''}\n\n# 댓글\n{thread}\n\n"
                   f"# 이번에 쓸 것\n{fix_josa(u + '이(가) 단 마지막 댓글')}에 답댓. 일기를 들킨 네 성격대로 (당황, 뻔뻔, 쑥스러움). 평소 채팅하듯 1~3문장.\n" + rule)
