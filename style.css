@@ -649,3 +649,26 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .us-kh + .us-m { border-top: 0; }
 .us-name { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
 .us-m > span:last-child { grid-column: 1 / -1; font-size: 12px; color: var(--sub); }
+
+/* 오늘의 질문 */
+.qa-card { background: linear-gradient(160deg, #fdf0f5, #f4effc); color: #333; border-radius: 22px; padding: 18px 18px 20px; margin: 4px 0 14px; box-shadow: 0 1px 6px rgba(0,0,0,.06); }
+.qa-n { display: block; color: #a77bd6; font-size: 13px; font-weight: 700; }
+.qa-sub { display: block; color: #8a8a8f; font-size: 12px; margin-top: 4px; }
+.qa-card h3 { margin: 8px 0 14px; font-size: 18px; line-height: 1.45; font-weight: 800; word-break: keep-all; }
+.qa-card .qa-in { width: 100%; min-height: 84px; background: #fff; color: #333; border: 1px solid rgba(0,0,0,.06); border-radius: 16px; }
+.qa-card .qa-send { width: 100%; margin-top: 12px; border-radius: 999px; background: linear-gradient(90deg, #f2b6d3, #cdbdf4); color: #fff; border: 0; font-weight: 800; }
+.qa-skip { display: block; margin: 10px auto 0; background: none; border: 0; color: #8a8a8f; font-size: 12px; text-decoration: underline; }
+.qa-lock { background: rgba(255,255,255,.7); border-radius: 14px; padding: 12px 14px; font-size: 13px; color: #666; line-height: 1.8; }
+.qa-ans { background: #fff; border-radius: 14px; padding: 10px 13px; margin-top: 8px; }
+.qa-ans b { display: block; font-size: 12px; color: #a77bd6; margin-bottom: 3px; }
+.qa-ans.me b { color: #e27aa8; }
+.qa-t { white-space: pre-wrap; word-break: break-word; line-height: 1.65; }
+.qa-t .l-ko { color: #8a8a8f; font-size: .9em; line-height: 1; }
+.qa-more { display: block; margin: 10px 0 0 auto; background: none; border: 0; color: #8a8a8f; font-size: 13px; }
+.qa-h { color: var(--sub); font-size: 13px; font-weight: 700; margin: 18px 4px 6px; }
+.qa-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 4px; background: none; border: 0; border-bottom: 1px solid var(--sep); color: var(--text); text-align: left; font-size: 15px; }
+.qa-in-n { color: var(--sub); font-size: 12px; min-width: 34px; }
+.qa-in-q { flex: 1; }
+#btn-menu { position: relative; }
+#btn-menu.dot::after { content: ''; position: absolute; top: 9px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: #ff5a7a; }
+.cm-new { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #ff5a7a; margin-left: 6px; vertical-align: 3px; }

@@ -6,6 +6,7 @@
   python ai.py memory --out p.json                 # 기억 지금 바로 다시 정리
   python ai.py nudge  [--force] --out p.json       # 선톡 (예약 실행으로 한 시간에 한 번 깨어나서 보낼지 판단 · 아침 6~8시엔 아침 인사)
   python ai.py apply  p.json                       # 만든 결과를 최신 data/chat.json 에 덧붙임 (두 번 해도 같음)
+  python ai.py qna    --date D --out p.json        # 오늘의 질문: {user} 답 뒤에 쿄헤이 답 · 댓글에 답댓
   python ai.py usage  u.json                       # 이번에 AI 부른 횟수·한도 막힘을 data/usage.json 에 더함 (USAGE_OUT 에 모인 것)
 
 필요한 Secret: GEMINI_API_KEY (서브 키 GEMINI_API_KEY_2 ~ _4 는 있으면 한도 찰 때 차례로), VAULT_KEY
@@ -389,6 +390,7 @@ def load_store():
     s.setdefault('letters', {})
     s.setdefault('notes', [])
     s.setdefault('events', [])
+    s.setdefault('qna', {})
     s.setdefault('memory', {'summary': '', 'upto': ''})
     OOC[:] = [m.strip() for r in s['chat'] if r.get('from') == 'me'
               for m in OOC_RE.findall(str(r.get('text') or '')) if m.strip()]
@@ -1056,6 +1058,49 @@ def make_note(store, cfg, nid):
     return {'note_comment': {'note': nid, 'item': {'id': new_id('c'), 'from': 'ai', 'text': text, 'at': stamp(), 'model': model}}}
 
 
+# ---------------------------------------------------------------- 오늘의 질문 (chat.json 의 qna = { 날짜: { n, q, me, ai, comments } })
+def make_qna(store, cfg, day):
+    e = (store.get('qna') or {}).get(day)
+    if not e or not e.get('q'):
+        sys.exit('그 날 질문이 없어요.')
+    u = C(cfg, 'user_name')
+    t = now()
+    head = (f"지금은 {date_label(t.strftime('%Y-%m-%d'))} {t.strftime('%H:%M')}.\n\n"
+            f"# 기억\n{memory(store)}\n\n"
+            f"# 최근 대화\n{history(store, cfg, n=12) or '(없음)'}\n\n")
+    rule = (f"{names(cfg, LETTER_TR)}\n- 본문만. 행동 묘사(*…*)나 따옴표 없이.\n"
+            "- 스탬프·사진·[[상태]]·[[노트]]·[[일정]] 표시는 여기선 쓰지 마.")
+    if not e.get('ai'):
+        if not e.get('me'):
+            print('아직 답이 없어요.')
+            return None
+        prompt = (head + f"# 오늘의 질문 (커플 문답 앱이 너와 {u}에게 똑같이 낸 질문)\n{e['q']}\n\n"
+                  f"# 이번에 쓸 것\n이 질문에 대한 네 답. {u}의 답은 아직 못 봤어 — 따라 하지 말고 네 진짜 생각을 솔직하게.\n"
+                  f"- 질문에 '상대'라고 나오면 {u}를 말하는 거야. {u}에게 말하듯 써도 되고, 문답 앱에 적는 느낌이어도 돼.\n"
+                  f"- 1~3문단, 짧고 진심 있게. 네 성격대로 (장난, 쑥스러움, 뻔뻔함 다 좋아).\n" + rule)
+        text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
+                             temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
+        text = re.sub(r'\*[^*\n]+\*', '', text).strip()
+        return {'qna': {'day': day, 'ai': {'text': text, 'at': stamp(), 'model': model}}} if text else None
+    cms = e.get('comments') or []
+    if not cms or cms[-1].get('from') != 'me':
+        print('달 댓글이 없어요.')
+        return None
+    if sum(1 for c in cms if c.get('from') == 'ai') >= int(C(cfg, 'max_note_replies')):
+        print('이 질문에는 댓글을 더 달지 않아요.')
+        return None
+    thread = '\n'.join(f"{who(cfg, c)}: {c.get('text') or ''}" for c in cms)
+    prompt = (head + f"# 오늘의 질문\n{e['q']}\n\n# 네 답\n{e['ai'].get('text') or ''}\n\n"
+              f"# {u}의 답\n{(e.get('me') or {}).get('text') or ''}\n\n# 댓글\n{thread}\n\n"
+              f"# 이번에 쓸 것\n{fix_josa(u + '이(가) 단 마지막 댓글')}에 답댓. 평소 채팅하듯 1~3문장.\n" + rule)
+    text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
+                         temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
+    text = re.sub(r'\*[^*\n]+\*', '', text).strip()
+    if not text:
+        return None
+    return {'qna': {'day': day, 'comment': {'id': new_id('c'), 'from': 'ai', 'text': text, 'at': stamp(), 'model': model}}}
+
+
 # ---------------------------------------------------------------- 기억 (메시지 N개마다 · 편지 쓸 때 · 버튼)
 def make_memory(store, cfg, extra_chat=(), letter=None, force=False):
     m = store['memory']
@@ -1148,6 +1193,17 @@ def apply(store, patch):
             if nc['item']['id'] not in {c.get('id') for c in cms}:
                 cms.append(nc['item'])
                 n['upd'] = nc['item']['at']
+    qa = patch.get('qna')
+    if qa:
+        e = store.setdefault('qna', {}).get(qa['day'])
+        if e is not None:
+            if qa.get('ai') and not e.get('ai'):
+                e['ai'] = qa['ai']
+            cm = qa.get('comment')
+            if cm:
+                cms = e.setdefault('comments', [])
+                if cm['id'] not in {c.get('id') for c in cms}:
+                    cms.append(cm)
     if patch.get('memory'):
         old = store.get('memory') or {}
         if old.get('summary'):
@@ -1166,7 +1222,7 @@ def apply(store, patch):
 def main():
     global TZ
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'note', 'apply', 'usage'])
+    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'note', 'qna', 'apply', 'usage'])
     ap.add_argument('patch', nargs='?')
     ap.add_argument('--date', default='')
     ap.add_argument('--force', action='store_true')
@@ -1210,6 +1266,8 @@ def main():
         patch = make_nudge(store, cfg, a.force)
     elif a.mode == 'note':
         patch = make_note(store, cfg, a.date)
+    elif a.mode == 'qna':
+        patch = make_qna(store, cfg, a.date)
     elif a.mode == 'reply':
         patch = make_reply(store, cfg, a.date or letter_day())
     else:

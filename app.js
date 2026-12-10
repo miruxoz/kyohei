@@ -70,6 +70,7 @@
         reload: '<path d="M19 12.5a7 7 0 1 1-2.1-5.6"/><path d="M19.5 4v4.5H15"/>',
         cal: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>',
         close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+        qna: '<path d="M4.5 5.5h15v10.5h-8.5l-4 3.5V16h-2.5z"/><path d="M10 9.3a2 2 0 1 1 2.8 1.8c-.5.2-.8.6-.8 1.1v.4M12 14.4v.1"/>',
         note: '<path d="M6.5 3.5h8l3 3v14h-11z"/><path d="M14.5 3.5v3h3M9 11h6M9 14.5h6M9 18h3.5"/>',
         check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
         trash: '<path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.9 12.2a1 1 0 0 0 1 .8h7.2a1 1 0 0 0 1-.8L17.5 7M10.3 10.5v6M13.7 10.5v6"/>',
@@ -772,6 +773,8 @@
         data.chat.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; });
         S.chat = data;
         if (S.notesOn) renderNotes();
+        if (S.qnaOn) renderQna();
+        qnaDot();
         if (S.calOn) renderCal();
     }
 
@@ -902,8 +905,8 @@
             '<button type="button" data-cm="reload">' + cmIcon('m2', '<span class="cm-i">' + ico('reload') + '</span>') + '<span>새로 고침</span></button>' +
             '<button type="button" data-cm="notify">' + cmIcon('m3', '<span class="cm-i">' + ico('notify') + '</span>') + '<span>알림 설정</span></button></div>' +
             '<div class="menu cm-list">' +
-            [['notes', 'note', '노트'], ['cal', 'cal', '캘린더'], ['favs', 'heart', '하트 모아 보기'], ['archive', 'archive', '지난 대화'], ['settings', 'gear', '설정']].map(function (x) {
-                return '<button type="button" data-cm="' + x[0] + '"><span class="mi">' + ico(x[1]) + '</span><span class="ml">' + x[2] + '</span><span class="mc">' + ico('chev') + '</span></button>';
+            [['qna', 'qna', '오늘의 질문'], ['notes', 'note', '노트'], ['cal', 'cal', '캘린더'], ['favs', 'heart', '하트 모아 보기'], ['archive', 'archive', '지난 대화'], ['settings', 'gear', '설정']].map(function (x) {
+                return '<button type="button" data-cm="' + x[0] + '"><span class="mi">' + ico(x[1]) + '</span><span class="ml">' + x[2] + (x[0] === 'qna' && qnaWaiting() ? '<span class="cm-new"></span>' : '') + '</span><span class="mc">' + ico('chev') + '</span></button>';
             }).join('') + '</div>' +
             '<div class="menu cm-list">' +
             '<button type="button" data-cm="pick"><span class="mi">' + ico('check') + '</span><span class="ml">대화 골라서 지우기</span><span class="mc">' + ico('chev') + '</span></button>' +
@@ -1003,7 +1006,7 @@
 
     // ---------------------------------------------------------------- 검색 · 하트 모아 보기 · 보관함 (겹쳐 뜨는 화면)
     function overlay(title, bodyHTML, search) {
-        var o = $('#overlay'); S.notesOn = false; S.calOn = false;
+        var o = $('#overlay'); S.notesOn = false; S.calOn = false; S.qnaOn = false;
         o.innerHTML = '<header class="bar center"><button type="button" class="ibtn back" data-close aria-label="뒤로">' + ico('back') + '</button><h1 class="title">' +
             esc(title) + '</h1><span class="ibtn ghost"></span></header>' +
             (search ? '<div class="ov-search"><input type="search" placeholder="찾을 글자" enterkeyhint="search"></div>' : '') + '<div class="list">' + bodyHTML + '</div>';
@@ -1186,6 +1189,144 @@
                 } catch (e) { toast(errText(e)); }
             } }
         ]);
+    }
+
+    // ---------------------------------------------------------------- 오늘의 질문 (질문 목록 = qna.js · 사귄 날부터 하루에 하나씩)
+    //   chat.json 의 qna = { 'YYYY-MM-DD': { n, q, skip?, me: { text, at }, ai: { text, at, model }, comments: [{ id, from, text, at }] } }
+    //   둘 다 답해야 서로 답이 보여요. 쿄헤이는 세이 답을 안 보고 먼저 자기 답을 정함
+    var QNA_START = '2026-12-10';
+    S.qnaBusy = {};
+    function qnaBase(day) {
+        var a = String(conf('anniv') || '');
+        return /^\d{4}-\d{2}-\d{2}$/.test(a) && day >= a ? { n: dayNum(day) - dayNum(a) + 1, ann: true } : { n: dayNum(day) - dayNum(QNA_START) + 1, ann: false };
+    }
+    function qnaOf(day) {
+        var all = S.chat.qna || {}, e = all[day] || {}, b = qnaBase(day), list = window.QNA || [], skip = 0;
+        Object.keys(all).forEach(function (d) { if (d <= day) skip += +all[d].skip || 0; });    // 바꾼 질문은 다음 날로 밀리지 않고 건너뜀
+        var i = list.length ? ((b.n - 1 + skip) % list.length + list.length) % list.length : 0;
+        return { day: day, n: e.n || b.n, ann: b.ann, q: e.q || list[i] || '', e: e };
+    }
+    function qnaLabel(x) { return x.ann ? x.n + '일차 질문' : '오늘의 질문'; }
+    function yesterdayStr() { var d = new Date(todayStr() + 'T12:00:00'); d.setDate(d.getDate() - 1); return ymd(d); }
+    function qnaWaiting() { var e = (S.chat.qna || {})[todayStr()]; return !!(window.QNA && window.QNA.length) && !(e && e.me); }
+    function qnaDot() { var b = $('#btn-menu'); if (b) b.classList.toggle('dot', qnaWaiting()); }
+    function openQna(day) {
+        var o = overlay('오늘의 질문', '');
+        S.qnaOn = true; S.qnaOpen = day || null;
+        $('[data-close]', o).onclick = function () {
+            if (S.qnaOpen) { S.qnaOpen = null; renderQna(); $('.list', o).scrollTop = 0; return; }
+            S.qnaOn = false; closeOverlay(true);
+        };
+        $('.list', o).onclick = qnaClick;
+        renderQna();
+    }
+    function qnaAnswers(x) {
+        var e = x.e;
+        return '<div class="qa-ans me"><b>' + esc(userName()) + '</b><div class="qa-t">' + fmt(e.me.text || '') + '</div></div>' +
+            '<div class="qa-ans ai"><b>' + esc(shortAi()) + '</b><div class="qa-t">' + letterHTML(e.ai.text || '') + '</div></div>';
+    }
+    function qnaCard(x, yest) {
+        var e = x.e, busy = S.qnaBusy[x.day], body;
+        if (!e.me) {
+            body = '<textarea class="in qa-in" data-qin="' + x.day + '" rows="3" placeholder="' + (yest ? '답을 적어 주세요' : '오늘의 답을 적어 주세요') + '"></textarea>' +
+                '<button type="button" class="btn main wide qa-send" data-qsend="' + x.day + '">답변 제출</button>' +
+                (yest ? '' : '<button type="button" class="qa-skip" data-qskip="' + x.day + '">다른 질문으로 바꾸기</button>');
+        } else if (!e.ai) {
+            body = '<div class="qa-lock">🔒 내 답은 저장했어요. ' + esc(shortAi()) + '도 답하면 같이 열려요<br>' +
+                (busy ? '<span class="typing-dots"><i></i><i></i><i></i></span> ' + esc(shortAi()) + ' 답 쓰는 중…' : '<button type="button" class="btn small" data-qask="' + x.day + '">↻ ' + esc(shortAi()) + ' 답 다시 요청</button>') + '</div>';
+        } else {
+            var c = (e.comments || []).length;
+            body = qnaAnswers(x) + '<button type="button" class="qa-more" data-qopen="' + x.day + '">💬 ' + (c ? '댓글 ' + c + '개' : '댓글 달기') + '</button>';
+        }
+        return '<section class="qa-card"><small class="qa-n">' + (yest ? '어제의 질문 · ' : '') + esc(qnaLabel(x)) + '</small>' +
+            (yest ? '<small class="qa-sub">어제 질문은 하루 더 열려 있어요</small>' : '') + '<h3>' + esc(x.q) + '</h3>' + body + '</section>';
+    }
+    function renderQna() {
+        var o = $('#overlay'); if (!S.qnaOn || o.classList.contains('hidden')) { S.qnaOn = false; return; }
+        var list = $('.list', o), all = S.chat.qna || {}, td = todayStr();
+        var keep = {}; $$('[data-qin]', list).forEach(function (t) { if (t.value) keep[t.dataset.qin] = t.value; });   // 쓰던 답은 다시 그려도 남게
+        if (S.qnaOpen && !(all[S.qnaOpen] && all[S.qnaOpen].ai)) S.qnaOpen = null;
+        if (!S.qnaOpen) {
+            $('.title', o).textContent = '오늘의 질문';
+            var yd = yesterdayStr(), y = qnaOf(yd);
+            var past = Object.keys(all).filter(function (d) { return all[d].me; }).sort().reverse();
+            list.innerHTML = (window.QNA ? qnaCard(qnaOf(td)) + (!y.e.me && yd >= QNA_START ? qnaCard(y, true) : '') : '<div class="empty">질문을 못 불러왔어요</div>') +
+                '<div class="qa-h">우리 이야기 · ' + past.length + '개의 기록</div>' +
+                (past.length ? past.map(function (d) {
+                    var x = qnaOf(d);
+                    return '<button type="button" class="qa-item" data-qopen="' + d + '"><span class="qa-in-n">' + x.n + (x.ann ? '일차' : '') + '</span><span class="qa-in-q">' + esc(x.q) + '</span><span>' + (x.e.ai ? '💗' : '🔒') + '</span></button>';
+                }).join('') : '<div class="empty">아직 답한 질문이 없어요</div>');
+            Object.keys(keep).forEach(function (d) { var t = $('[data-qin="' + d + '"]', list); if (t) t.value = keep[d]; });
+            $$('[data-qin]', list).forEach(function (t) { t.addEventListener('input', function () { autoGrow(t); }); });
+            return;
+        }
+        var x = qnaOf(S.qnaOpen), cms = x.e.comments || [], aiN = cms.filter(function (c) { return c.from === 'ai'; }).length, busy = S.qnaBusy[x.day];
+        $('.title', o).textContent = qnaLabel(x);
+        var html = '<section class="qa-card"><small class="qa-n">' + esc(dayLabel(x.day)) + '</small><h3>' + esc(x.q) + '</h3>' + qnaAnswers(x) + '</section>' +
+            '<div class="note-cms">' + cms.map(function (c) {
+                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(c.from === 'ai' ? shortAi() : userName()) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div><div class="ncm-t">' +
+                    (c.from === 'ai' ? letterHTML(c.text || '') : fmt(c.text || '')) + '</div></div>';
+            }).join('') + '</div>';
+        if (busy) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> ' + esc(shortAi()) + ' 댓글 쓰는 중…</div>';
+        else if (aiN >= +conf('max_note_replies')) html += '<div class="thread-end">이 질문의 댓글은 여기까지예요</div>';
+        else if (cms.length && cms[cms.length - 1].from === 'me') html += '<div class="btns"><button type="button" class="btn small" data-qask="' + x.day + '">↻ 댓글 다시 요청</button></div>';
+        else html += '<div class="reply-box"><textarea class="in" id="qa-cm" rows="2" placeholder="댓글 쓰기"></textarea><button type="button" class="btn main" data-qcm>보내기</button></div>';
+        list.innerHTML = html;
+        var ta = $('#qa-cm'); if (ta) ta.addEventListener('input', function () { autoGrow(ta); });
+    }
+    function qnaClick(e) {
+        var b;
+        if ((b = e.target.closest('[data-qsend]'))) return qnaSubmit(b.dataset.qsend);
+        if ((b = e.target.closest('[data-qskip]'))) return qnaSkip(b.dataset.qskip);
+        if ((b = e.target.closest('[data-qask]'))) return askQna(b.dataset.qask);
+        if ((b = e.target.closest('[data-qopen]'))) { var en = (S.chat.qna || {})[b.dataset.qopen]; if (en && en.ai) { S.qnaOpen = b.dataset.qopen; renderQna(); this.scrollTop = 0; } else toast(shortAi() + ' 답이 오면 열려요'); return; }
+        if (e.target.closest('[data-qcm]')) return qnaComment(S.qnaOpen);
+    }
+    async function qnaSubmit(day) {
+        var ta = $('[data-qin="' + day + '"]'), text = ta ? ta.value.trim() : ''; if (!text) { toast('답을 적어 주세요'); return; }
+        var x = qnaOf(day), at = stamp();
+        $$('[data-qsend]').forEach(function (b) { b.disabled = true; });
+        try {
+            adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+                d.qna = d.qna || {}; var en = d.qna[day] = d.qna[day] || {};
+                if (en.me) return;
+                en.q = x.q; en.n = x.n; en.me = { text: text, at: at }; en.comments = en.comments || [];
+            }, '오늘의 질문 답'));
+        } catch (err) { toast('저장 못 했어요: ' + errText(err), 3500); renderQna(); return; }
+        qnaDot(); askQna(day);
+    }
+    async function qnaSkip(day) {
+        if (!(await confirmBox('이 질문 말고 다른 질문으로 바꿀까요?', '바꾸기'))) return;
+        try {
+            adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+                d.qna = d.qna || {}; var en = d.qna[day] = d.qna[day] || {};
+                if (en.me) return; delete en.q; en.skip = (+en.skip || 0) + 1;
+            }, '오늘의 질문 바꾸기'));
+        } catch (err) { toast(errText(err)); }
+        renderQna();
+    }
+    async function askQna(day) {
+        if (!day || S.qnaBusy[day]) return;
+        S.qnaBusy[day] = true; renderQna();
+        var old = S.chat.updated_at;
+        try {
+            var res = await Core.runAI('qna', { date: day });
+            if (res === 'success') adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old));
+            else toast(shortAi() + ' 답을 못 받았어요. GitHub → Actions → ai 기록을 확인해 주세요', 4500);
+        } catch (err) { toast(errText(err), 3500); }
+        delete S.qnaBusy[day]; renderQna(); clearNotices();
+    }
+    async function qnaComment(day) {
+        var ta = $('#qa-cm'), text = ta ? ta.value.trim() : ''; if (!text || !day) return;
+        var item = { id: uid('c'), from: 'me', text: text, at: stamp() };
+        $('[data-qcm]').disabled = true;
+        try {
+            adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+                var en = (d.qna || {})[day]; if (!en) throw new Error('질문이 없어요');
+                en.comments = en.comments || []; if (!en.comments.some(function (c) { return c.id === item.id; })) en.comments.push(item);
+            }, '오늘의 질문 댓글'));
+        } catch (err) { toast(errText(err)); renderQna(); return; }
+        askQna(day);
     }
 
     // ---------------------------------------------------------------- 캘린더
@@ -2664,6 +2805,7 @@
             if (k === 'reload') { reloadChat(); toast('새로 읽었어요'); }
             else if (k === 'favs') openFavs();
             else if (k === 'notes') openNotes();
+            else if (k === 'qna') openQna();
             else if (k === 'cal') openCal();
             else if (k === 'pick') startPick();
             else if (k === 'reset') resetChat();
