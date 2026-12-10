@@ -650,21 +650,27 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .us-name { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
 .us-m > span:last-child { grid-column: 1 / -1; font-size: 12px; color: var(--sub); }
 
-/* 오늘의 질문 */
-.qa-card { background: linear-gradient(160deg, #fdf0f5, #f4effc); color: #333; border-radius: 22px; padding: 18px 18px 20px; margin: 4px 0 14px; box-shadow: 0 1px 6px rgba(0,0,0,.06); }
-.qa-n { display: block; color: #a77bd6; font-size: 13px; font-weight: 700; }
-.qa-sub { display: block; color: #8a8a8f; font-size: 12px; margin-top: 4px; }
-.qa-card h3 { margin: 8px 0 14px; font-size: 18px; line-height: 1.45; font-weight: 800; word-break: keep-all; }
-.qa-card .qa-in { width: 100%; min-height: 84px; background: #fff; color: #333; border: 1px solid rgba(0,0,0,.06); border-radius: 16px; }
-.qa-card .qa-send { width: 100%; margin-top: 12px; border-radius: 999px; background: linear-gradient(90deg, #f2b6d3, #cdbdf4); color: #fff; border: 0; font-weight: 800; }
-.qa-skip { display: block; margin: 10px auto 0; background: none; border: 0; color: #8a8a8f; font-size: 12px; text-decoration: underline; }
-.qa-lock { background: rgba(255,255,255,.7); border-radius: 14px; padding: 12px 14px; font-size: 13px; color: #666; line-height: 1.8; }
-.qa-ans { background: #fff; border-radius: 14px; padding: 10px 13px; margin-top: 8px; }
-.qa-ans b { display: block; font-size: 12px; color: #a77bd6; margin-bottom: 3px; }
-.qa-ans.me b { color: #e27aa8; }
-.qa-t { white-space: pre-wrap; word-break: break-word; line-height: 1.65; }
-.qa-t .l-ko { color: #8a8a8f; font-size: .9em; line-height: 1; }
-.qa-more { display: block; margin: 10px 0 0 auto; background: none; border: 0; color: #8a8a8f; font-size: 13px; }
+/* 오늘의 질문 — 테마와 상관없이 늘 같은 편지지 느낌 (크림색 종이 + 연한 줄) */
+.qa-card { --qa-line: #efe4d6; --qa-ink: #4a3f3a; --qa-sub: #a8968a; --qa-mark: #b98b74;
+  background: #fffdf8; color: var(--qa-ink); border-radius: 18px; padding: 20px 20px 18px; margin: 4px 0 16px;
+  box-shadow: 0 1px 6px rgba(80, 60, 40, .12); border: 1px solid #f3ebe0; }
+.qa-n { display: block; color: var(--qa-mark); font-size: 12px; font-weight: 700; letter-spacing: .02em; }
+.qa-sub { display: block; color: var(--qa-sub); font-size: 12px; margin-top: 3px; }
+.qa-card h3 { margin: 6px 0 12px; padding-bottom: 12px; border-bottom: 1.5px dashed var(--qa-line); font-size: 18px; line-height: 1.5; font-weight: 800; word-break: keep-all; }
+.qa-card .qa-in { width: 100%; min-height: 96px; color: var(--qa-ink); border: 0; border-radius: 0; padding: 0 2px; line-height: 2em;
+  background: transparent repeating-linear-gradient(to bottom, transparent 0, transparent calc(2em - 1px), var(--qa-line) calc(2em - 1px), var(--qa-line) 2em); }
+.qa-card .qa-in::placeholder { color: var(--qa-sub); }
+.qa-card .qa-send { width: 100%; margin-top: 14px; border-radius: 999px; background: #d9bfae; color: #fff; border: 0; font-weight: 800; }
+.qa-skip { display: block; margin: 10px auto 0; background: none; border: 0; color: var(--qa-sub); font-size: 12px; text-decoration: underline; }
+.qa-lock { border-radius: 12px; padding: 10px 2px; font-size: 13px; color: var(--qa-sub); line-height: 1.8; }
+.qa-ans { padding: 4px 2px 10px; }
+.qa-ans + .qa-ans { border-top: 1.5px dashed var(--qa-line); padding-top: 12px; }
+.qa-ans b { display: block; font-size: 12px; color: var(--qa-mark); margin-bottom: 2px; }
+.qa-ans.me b { color: #d48a9e; }
+.qa-t { white-space: pre-wrap; word-break: break-word; line-height: 2em;
+  background: repeating-linear-gradient(to bottom, transparent 0, transparent calc(2em - 1px), var(--qa-line) calc(2em - 1px), var(--qa-line) 2em); }
+.qa-t .l-ko { color: var(--qa-sub); font-size: .9em; line-height: 1; }
+.qa-more { display: block; margin: 6px 0 0 auto; background: none; border: 0; color: var(--qa-sub); font-size: 13px; }
 .qa-h { color: var(--sub); font-size: 13px; font-weight: 700; margin: 18px 4px 6px; }
 .qa-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 4px; background: none; border: 0; border-bottom: 1px solid var(--sep); color: var(--text); text-align: left; font-size: 15px; }
 .qa-in-n { color: var(--sub); font-size: 12px; min-width: 34px; }

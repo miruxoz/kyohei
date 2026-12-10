@@ -1087,7 +1087,7 @@ def make_qna(store, cfg, day):
             f"# 기억\n{memory(store)}\n\n"
             f"# 최근 대화\n{history(store, cfg, n=12) or '(없음)'}\n\n")
     rule = (f"{names(cfg, LETTER_TR)}\n- 본문만. 행동 묘사(*…*)나 따옴표 없이.\n"
-            "- 스탬프·사진·[[상태]]·[[노트]]·[[일정]] 표시는 여기선 쓰지 마.")
+            "- 스탬프·사진·[[상태]]·[[노트]]·[[일정]] 표시는 여기선 쓰지 마." + "\n" + kao_rule(store))
     if not e.get('ai'):
         if not e.get('me'):
             print('아직 답이 없어요.')
