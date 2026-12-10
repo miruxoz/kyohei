@@ -1633,11 +1633,6 @@
         return '<span class="fd-av ' + (cls || '') + '" style="background:' + accColor(a.id + a.name) + '"' + (a.fan ? '' : ' data-facc="' + esc(a.id) + '"') + '>' +
             (a.avatar ? '<img alt="" data-src="' + esc(a.avatar) + '">' : esc(Array.from(String(a.name).replace(/^[\s@#.·_-]+/, ''))[0] || '?')) + '</span>';
     }
-    function feedUnder(id, top) {             // id 글이 top 글 아래(답글의 답글…)에 있는지
-        var p = feedPost(id), seen = {};
-        while (p && p.reply_to && !seen[p.id]) { seen[p.id] = 1; if (p.reply_to === top) return true; p = feedPost(p.reply_to); }
-        return false;
-    }
     function feedRoot(p) { var seen = {}; while (p && p.reply_to && !seen[p.id]) { seen[p.id] = 1; var q = feedPost(p.reply_to); if (!q) break; p = q; } return p; }
     function feedAgo(at) {
         var m = Math.round((Date.now() - new Date(at).getTime()) / 60000);
@@ -1682,7 +1677,7 @@
     function feedCard(p, opt) {
         opt = opt || {};
         var a = accInfo(p.acc, p), q = p.quote ? feedPost(p.quote) : null, c = feedCounts(p);
-        var to = p.reply_to && opt.showTo ? feedPost(p.reply_to) : null;
+        var to = p.reply_to && !opt.anc ? feedPost(p.reply_to) : null;      // 답글엔 늘 '@누구 님에게 보내는 답글'
         var top = opt.rtBy ? '<div class="fp-rt">' + ico('rt') + esc(opt.rtBy) + ' 님이 재게시함</div>' : opt.pinned ? '<div class="fp-rt">📌 메인에 올림</div>' : '';
         return '<article class="fp' + (opt.big ? ' big' : '') + (opt.anc ? ' anc' : '') + '" data-fp="' + esc(p.id) + '">' + top +
             '<div class="fp-row">' + feedAv(a) + '<div class="fp-main"><div class="fp-h"><b>' + esc(a.name) + '</b>' + (a.lock ? '<span class="fp-lock">' + ico('lock') + '</span>' : '') +
@@ -1737,14 +1732,15 @@
             var p = feedPost(v.id), root = feedRoot(p) || p, ids = {}; ids[p.id] = 1;
             var anc = [], seen = {}, up = p.reply_to && feedPost(p.reply_to);                  // 위로: 이 글이 답한 글들 (맨 처음 글까지)
             while (up && !seen[up.id]) { seen[up.id] = 1; anc.unshift(up); up = up.reply_to && feedPost(up.reply_to); }
-            var thread = posts.filter(function (x) { if (x.reply_to && ids[x.reply_to]) { ids[x.id] = 1; return true; } return false; });   // 아래로: 이 글에 달린 답글 전부
+            var thread = posts.filter(function (x) { return x.reply_to === p.id; });   // 아래로: 이 글에 바로 달린 답글만 (그 밑은 눌러서 들어가기)
+            thread.forEach(function (x) { ids[x.id] = 1; });
             var tgt = S.feedTo && feedPost(S.feedTo) && ids[S.feedTo] ? feedPost(S.feedTo) : p;
             html = anc.map(function (x) { return feedCard(x, { anc: true }); }).join('') + feedBig(p);
             if (feedCanReply(p)) html += '<div class="fd-rbox">' + (tgt.id !== p.id ? '<div class="fd-to">@' + esc(accInfo(tgt.acc, tgt).handle) + ' 님에게 보내는 답글 <button type="button" data-fto-x>✕</button></div>' : '') +
                 '<div class="fd-rrow">' + feedAv(accInfo('me'), 'sm') + '<textarea id="fd-in" rows="1" placeholder="답글 게시하기"></textarea><button type="button" class="fd-rsend" id="fd-send">답글</button></div></div>';
             else html += '<div class="fd-note">본계 글에는 좋아요·재게시만 할 수 있어요</div>';
             if (S.feedBusy[root.id]) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> 답글 기다리는 중…</div>';
-            html += '<div class="fd-th">' + thread.map(function (x) { return feedCard(x, { showTo: x.reply_to !== p.id }); }).join('') + '</div>';
+            html += '<div class="fd-th">' + thread.map(function (x) { return feedCard(x); }).join('') + '</div>';
         }
         box.innerHTML = html;
         loadPics(box);
@@ -1796,7 +1792,7 @@
             (a.lock && id !== 'me' ? '<div class="fd-pc">🔒 ' + esc(userName()) + '와 선수들만 볼 수 있는 계정</div>' : '') +
             '<div class="fd-ptabs">' + tabs.map(function (x) { return '<button type="button" data-ptab="' + x[0] + '" class="' + (t === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
             (t === 'posts' && pin ? feedCard(pin, { pinned: true }) : '') +
-            (list.length ? list.map(function (p) { return t === 'replies' ? feedCard(p, { showTo: true }) : feedItem(p); }).join('') : (t === 'posts' && pin ? '' : '<div class="empty">아직 없어요</div>'));
+            (list.length ? list.map(function (p) { return t === 'replies' ? feedCard(p) : feedItem(p); }).join('') : (t === 'posts' && pin ? '' : '<div class="empty">아직 없어요</div>'));
     }
     function feedGo(v) {
         closeDrawer(); S.feedStack.push({ v: S.feedView, y: $('#feed').scrollTop }); S.feedView = v; S.feedTo = null;
@@ -2121,8 +2117,8 @@
         if (t.closest('[data-frt]')) return feedRtMenu(pid);
         if (t.closest('[data-fre]')) {
             var p = feedPost(pid); if (!p || !feedCanReply(p)) return;
-            if (S.feedView && S.feedView.t === 'post' && (pid === S.feedView.id || feedUnder(pid, S.feedView.id))) { S.feedTo = pid === S.feedView.id ? null : pid; renderFeed(); var ta = $('#fd-in'); if (ta) ta.focus(); }
-            else feedGo({ t: 'post', id: pid });
+            if (S.feedView && S.feedView.t === 'post' && pid === S.feedView.id) { var ta = $('#fd-in'); if (ta) ta.focus(); }
+            else feedGo({ t: 'post', id: pid });        // 다른 답글에 답하려면 그 답글 화면으로 (답이 어디 달렸는지 헷갈리지 않게)
             return;
         }
         var pic = t.closest('.pic img'); if (pic && pic.src) { var vw = $('#viewer'); $('img', vw).src = pic.src; vw.classList.remove('hidden'); return; }
