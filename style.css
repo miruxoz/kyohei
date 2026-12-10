@@ -678,3 +678,7 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 #btn-menu { position: relative; }
 #btn-menu.dot::after { content: ''; position: absolute; top: 9px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: #ff5a7a; }
 .cm-new { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #ff5a7a; margin-left: 6px; vertical-align: 3px; }
+
+/* 노트 안 메모 | 일기 */
+.note-tabs { margin: 2px 0 12px; }
+.diary-paper .pd { text-align: left; }

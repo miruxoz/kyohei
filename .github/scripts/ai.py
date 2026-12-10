@@ -7,6 +7,7 @@
   python ai.py nudge  [--force] --out p.json       # 선톡 (예약 실행으로 한 시간에 한 번 깨어나서 보낼지 판단 · 아침 6~8시엔 아침 인사)
   python ai.py apply  p.json                       # 만든 결과를 최신 data/chat.json 에 덧붙임 (두 번 해도 같음)
   python ai.py qna    --date D --out p.json        # 오늘의 질문: {user} 답 뒤에 쿄헤이 답 · 댓글에 답댓
+  python ai.py diary  [--date D] --out p.json      # 쿄헤이 일기 (날짜 없으면 오늘 것 · 있으면 그 일기 댓글에 답댓)
   python ai.py usage  u.json                       # 이번에 AI 부른 횟수·한도 막힘을 data/usage.json 에 더함 (USAGE_OUT 에 모인 것)
 
 필요한 Secret: GEMINI_API_KEY (서브 키 GEMINI_API_KEY_2 ~ _4 는 있으면 한도 찰 때 차례로), VAULT_KEY
@@ -391,6 +392,7 @@ def load_store():
     s.setdefault('notes', [])
     s.setdefault('events', [])
     s.setdefault('qna', {})
+    s.setdefault('diary', {})
     s.setdefault('memory', {'summary': '', 'upto': ''})
     OOC[:] = [m.strip() for r in s['chat'] if r.get('from') == 'me'
               for m in OOC_RE.findall(str(r.get('text') or '')) if m.strip()]
@@ -416,14 +418,18 @@ def history(store, cfg, n=None, days=None):
     if not rows:                    # 며칠 쉬었다 와도 마지막 몇 마디는 보이게
         rows = store['view'][-6:]
 
-    def line(r):
-        t = f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: "
-        if r.get('img'):
-            return t + f"(사진을 보냄{' — 아래 첨부' if r.get('_new') else ''}) {r.get('text') or ''}".rstrip()
-        if r.get('stamp'):
-            return t + f"(스탬프: {r['stamp'].get('mean') or '?'})"
-        return t + r['text'] + (f" [[해석: {r['tr']}]]" if r.get('tr') else '')
-    return '\n'.join(line(r) for r in rows)
+    return '\n'.join(history_line(cfg, r) for r in rows)
+
+
+def history_line(cfg, r):
+    t = f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: "
+    if r.get('img'):
+        return t + f"(사진을 보냄{' — 아래 첨부' if r.get('_new') else ''}) {r.get('text') or ''}".rstrip()
+    if r.get('stamp'):
+        return t + f"(스탬프: {r['stamp'].get('mean') or '?'})"
+    if r.get('kind') == 'event':
+        return t + (r.get('text') or '')
+    return t + (r.get('text') or '') + (f" [[해석: {r['tr']}]]" if r.get('tr') else '')
 
 
 def memory(store):
@@ -1119,6 +1125,58 @@ def make_qna(store, cfg, day):
     return {'qna': {'day': day, 'comment': {'id': new_id('c'), 'from': 'ai', 'text': text, 'at': stamp(), 'model': model}}}
 
 
+# ---------------------------------------------------------------- 쿄헤이 일기 (chat.json 의 diary = { 날짜: { body, at, model, comments } })
+#   '잘게' 하면 그 답장 뒤에 바로 · 새벽 2시까지 안 자면 2시 예약 실행 때 알아서. 하루 한 번
+DIARY_CUT = 5          # 새벽 5시 전은 전날로 침 (새벽 1시에 쓰는 일기 = 어제 일기)
+DIARY_LATE = 2         # 새벽 2시 넘으면 '잘게' 없어도 씀
+
+
+def diary_day(t=None):
+    return ((t or now()) - timedelta(hours=DIARY_CUT)).strftime('%Y-%m-%d')
+
+
+def make_diary(store, cfg, day):
+    book = store.get('diary') or {}
+    e = book.get(day)
+    u = C(cfg, 'user_name')
+    rule = (f"{names(cfg, LETTER_TR)}\n- 본문만. 행동 묘사(*…*)나 따옴표 없이.\n"
+            "- 스탬프·사진·[[상태]]·[[노트]]·[[일정]] 표시는 여기선 쓰지 마.\n" + kao_rule(store))
+    if e:                                            # 이미 있으면: {user} 댓글에 답댓
+        cms = e.get('comments') or []
+        if not cms or cms[-1].get('from') != 'me':
+            print('오늘 일기는 이미 있어요.')
+            return None
+        if sum(1 for c in cms if c.get('from') == 'ai') >= int(C(cfg, 'max_note_replies')):
+            print('이 일기에는 댓글을 더 달지 않아요.')
+            return None
+        thread = '\n'.join(f"{who(cfg, c)}: {c.get('text') or ''}" for c in cms)
+        prompt = (fix_josa(f"{date_label(day)}에 네가 혼자 쓴 일기를 {u}이(가) 몰래 보고 댓글을 달았어.\n\n") +
+                  f"# 네 일기\n{e.get('body') or ''}\n\n# 댓글\n{thread}\n\n"
+                  f"# 이번에 쓸 것\n{fix_josa(u + '이(가) 단 마지막 댓글')}에 답댓. 일기를 들킨 네 성격대로 (당황, 뻔뻔, 쑥스러움). 평소 채팅하듯 1~3문장.\n" + rule)
+        text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
+                             temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
+        text = re.sub(r'\*[^*\n]+\*', '', text).strip()
+        return {'diary_comment': {'day': day, 'item': {'id': new_id('c'), 'from': 'ai', 'text': text, 'at': stamp(), 'model': model}}} if text else None
+    rows = [r for r in store['view'] if diary_day(datetime.fromisoformat(r['at'])) == day]
+    prev = sorted(k for k in book if k < day)[-1:]
+    talk = '\n'.join(history_line(cfg, r) for r in rows[-60:]) or '(오늘은 연락이 없었음)'
+    prompt = (fix_josa(f"오늘은 {date_label(day)}. 하루를 마무리하며 네 일기장에 오늘 일기를 써. "
+                       f"{u}이(가) 나중에 몰래 볼 수도 있지만, 너는 아무도 안 본다고 생각하고 솔직하게.\n\n") +
+              f"# 기억\n{memory(store)}\n\n"
+              f"# 일정\n{events_ctx(store, cfg)}\n\n"
+              f"# 지난 일기 (같은 말 되풀이하지 않기)\n{''.join(clip(book[k].get('body') or '', 400) for k in prev) or '(없음)'}\n\n"
+              f"# 오늘 {u}와 주고받은 메시지\n{talk}\n\n"
+              f"# 쓰는 법\n"
+              f"- {u}에게 하는 말이 아니라 네 혼잣말 일기야 (독백, ~했다 / ~했지 / ~려나 같은 말투).\n"
+              f"- 오늘 {u}와 있었던 일 중 마음에 남은 것, {u}한테는 말 안 한 속마음, 네 쪽 하루(설정에 맞는 일상·주변 사람들).\n"
+              f"- 오늘 {u}와 연락이 없었으면 짧게 2~4문장 (예: 오늘은 연락이 없었다… 같은 느낌으로, 네 성격대로).\n"
+              f"- 연락이 있었으면 300~600자. 날짜·제목 없이 본문만.\n" + rule)
+    body, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, max_tokens=6144,
+                         temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'letter'))
+    body = re.sub(r'\*[^*\n]+\*', '', body).strip()
+    return {'diary': {'day': day, 'body': body, 'at': stamp(), 'model': model}} if body else None
+
+
 # ---------------------------------------------------------------- 기억 (메시지 N개마다 · 편지 쓸 때 · 버튼)
 def make_memory(store, cfg, extra_chat=(), letter=None, force=False):
     m = store['memory']
@@ -1224,6 +1282,14 @@ def apply(store, patch):
             if nc['item']['id'] not in {c.get('id') for c in cms}:
                 cms.append(nc['item'])
                 n['upd'] = nc['item']['at']
+    dy = patch.get('diary')
+    if dy:
+        store.setdefault('diary', {}).setdefault(dy['day'], dict(dy, comments=[]))
+    dc = patch.get('diary_comment')
+    if dc and dc['day'] in store.setdefault('diary', {}):
+        cms = store['diary'][dc['day']].setdefault('comments', [])
+        if dc['item']['id'] not in {c.get('id') for c in cms}:
+            cms.append(dc['item'])
     qa = patch.get('qna')
     if qa:
         e = store.setdefault('qna', {}).get(qa['day'])
@@ -1253,7 +1319,7 @@ def apply(store, patch):
 def main():
     global TZ
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'note', 'qna', 'apply', 'usage'])
+    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'note', 'qna', 'diary', 'apply', 'usage'])
     ap.add_argument('patch', nargs='?')
     ap.add_argument('--date', default='')
     ap.add_argument('--force', action='store_true')
@@ -1294,7 +1360,13 @@ def main():
     elif a.mode == 'letter':
         patch = make_letter(store, cfg, a.date or letter_day(), a.force)
     elif a.mode == 'nudge':
-        patch = make_nudge(store, cfg, a.force)
+        t = now()
+        patch = None
+        if not a.force and DIARY_LATE <= t.hour < QUIET[1]:      # 새벽 2시 예약 실행: 아직 '잘게'가 없었으면 일기를 알아서
+            patch = make_diary(store, cfg, diary_day(t)) if diary_day(t) not in store['diary'] else None
+        patch = patch or make_nudge(store, cfg, a.force)
+    elif a.mode == 'diary':
+        patch = make_diary(store, cfg, a.date or diary_day())
     elif a.mode == 'note':
         patch = make_note(store, cfg, a.date)
     elif a.mode == 'qna':

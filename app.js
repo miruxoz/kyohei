@@ -1061,9 +1061,9 @@
     function noteWho(f) { return f === 'ai' ? shortAi() : userName(); }
     function openNotes(id) {
         var o = overlay('노트', '');
-        S.notesOn = true; S.noteOpen = id || null;
+        S.notesOn = true; S.noteOpen = id || null; S.diaryOpen = null; if (id) S.noteTab = 'memo';
         $('[data-close]', o).onclick = function () {
-            if (S.noteOpen) { S.noteOpen = null; renderNotes(); $('.list', o).scrollTop = 0; return; }
+            if (S.noteOpen || S.diaryOpen) { S.noteOpen = null; S.diaryOpen = null; renderNotes(); $('.list', o).scrollTop = 0; return; }
             S.notesOn = false; closeOverlay(true);
         };
         $('.list', o).onclick = noteClick;
@@ -1071,6 +1071,7 @@
     }
     function renderNotes() {
         var o = $('#overlay'); if (!S.notesOn || o.classList.contains('hidden')) { S.notesOn = false; return; }
+        if (S.noteTab === 'diary' || S.diaryOpen) return renderDiary(o);
         var list = $('.list', o), n = S.noteOpen && noteById(S.noteOpen);
         if (S.noteOpen && !n) S.noteOpen = null;
         $('.title', o).textContent = n ? (n.title || '노트') : '노트';
@@ -1079,7 +1080,7 @@
         var dm = $('[data-nmenu]', o); if (dm) dm.onclick = function () { noteMenu(n.id); };
         if (!n) {
             var ns = (S.chat.notes || []).slice().sort(function (a, b) { var x = a.upd || a.at, y = b.upd || b.at; return x < y ? 1 : x > y ? -1 : 0; });
-            list.innerHTML = '<div class="btns note-new"><button type="button" class="btn main wide" data-nnew>✎ 노트 쓰기</button></div>' +
+            list.innerHTML = noteTabs() + '<div class="btns note-new"><button type="button" class="btn main wide" data-nnew>✎ 노트 쓰기</button></div>' +
                 (ns.length ? ns.map(function (x) {
                     var c = (x.comments || []).length;
                     return '<button type="button" class="note-item" data-note="' + esc(x.id) + '"><span class="ni-t">' + esc(x.title || '(제목 없음)') + '</span>' +
@@ -1104,7 +1105,71 @@
         loadPics(list);
         var ta = $('#note-in'); if (ta) ta.addEventListener('input', function () { autoGrow(ta); });
     }
+    // 쿄헤이 일기 (chat.json 의 diary = { 날짜: { body, at, comments } }) — '잘게' 뒤나 새벽 2시에 하루 한 번 씀. 자막 전환대로 보임
+    S.diaryBusy = {};
+    function noteTabs() {
+        var t = S.noteTab === 'diary' ? 'diary' : 'memo';
+        return '<div class="seg note-tabs"><label data-ntab="memo"><input type="radio" name="ntab" value="memo"' + (t === 'memo' ? ' checked' : '') + '><span>📝 메모</span></label>' +
+            '<label data-ntab="diary"><input type="radio" name="ntab" value="diary"' + (t === 'diary' ? ' checked' : '') + '><span>📔 일기</span></label></div>';
+    }
+    function diaryTitle(day) { var d = new Date(day + 'T12:00:00'); return (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + WEEK[d.getDay()] + '요일'; }
+    function renderDiary(o) {
+        var list = $('.list', o), book = S.chat.diary || {}, e = S.diaryOpen && book[S.diaryOpen];
+        if (S.diaryOpen && !e) S.diaryOpen = null;
+        var right = $('.bar > :last-child', o); right.outerHTML = '<span class="ibtn ghost"></span>';
+        if (!e) {
+            $('.title', o).textContent = '노트';
+            var days = Object.keys(book).sort().reverse();
+            list.innerHTML = noteTabs() + (days.length ? days.map(function (d) {
+                var x = book[d], c = (x.comments || []).length;
+                return '<button type="button" class="note-item" data-diary="' + esc(d) + '"><span class="ni-t">' + esc(diaryTitle(d)) + '</span>' +
+                    '<span class="ni-b">' + esc(letterPlain(x.body || '').replace(/\s+/g, ' ')) + '</span>' +
+                    '<span class="ni-m">' + esc(shortAi()) + '의 일기' + (c ? ' · 💬 ' + c : '') + '</span></button>';
+            }).join('') : '<div class="empty">아직 일기가 없어요<br><small>' + esc(shortAi()) + '가 자러 갈 때 하루 한 번 써요</small></div>');
+            return;
+        }
+        var cms = e.comments || [], aiN = cms.filter(function (c) { return c.from === 'ai'; }).length, busy = S.diaryBusy[S.diaryOpen];
+        $('.title', o).textContent = diaryTitle(S.diaryOpen);
+        var html = '<article class="paper diary-paper"><div class="pd">' + esc(shortAi()) + '의 일기 · ' + esc(timeLabel(e.at)) + '</div>' + letterHTML(e.body || '') + '</article>' +
+            '<div class="note-cms">' + cms.map(function (c) {
+                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(noteWho(c.from)) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div><div class="ncm-t">' +
+                    (c.from === 'ai' ? letterHTML(c.text || '') : fmt(c.text || '')) + '</div></div>';
+            }).join('') + '</div>';
+        if (busy) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> ' + esc(shortAi()) + ' 댓글 쓰는 중…</div>';
+        else if (aiN >= +conf('max_note_replies')) html += '<div class="thread-end">이 일기의 댓글은 여기까지예요</div>';
+        else if (cms.length && cms[cms.length - 1].from === 'me') html += '<div class="btns"><button type="button" class="btn small" data-dask>↻ 댓글 다시 요청</button></div>';
+        else html += '<div class="reply-box"><textarea class="in" id="diary-in" rows="2" placeholder="몰래 댓글 달기"></textarea><button type="button" class="btn main" data-dcm>보내기</button></div>';
+        list.innerHTML = html;
+        var ta = $('#diary-in'); if (ta) ta.addEventListener('input', function () { autoGrow(ta); });
+    }
+    async function askDiary(day) {
+        if (!day || S.diaryBusy[day]) return;
+        S.diaryBusy[day] = true; renderNotes();
+        var old = S.chat.updated_at;
+        try {
+            var res = await Core.runAI('diary', { date: day });
+            if (res === 'success') adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old));
+            else toast('댓글을 못 받았어요. GitHub → Actions → ai 기록을 확인해 주세요', 4500);
+        } catch (err) { toast(errText(err), 3500); }
+        delete S.diaryBusy[day]; renderNotes(); clearNotices();
+    }
+    async function sendDiaryComment(day) {
+        var ta = $('#diary-in'), text = ta ? ta.value.trim() : ''; if (!text || !day) return;
+        var item = { id: uid('c'), from: 'me', text: text, at: stamp() };
+        $('[data-dcm]').disabled = true;
+        try {
+            adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+                var x = (d.diary || {})[day]; if (!x) throw new Error('일기가 없어요');
+                x.comments = x.comments || []; if (!x.comments.some(function (c) { return c.id === item.id; })) x.comments.push(item);
+            }, '일기 댓글'));
+        } catch (err) { toast(errText(err)); renderNotes(); return; }
+        askDiary(day);
+    }
     function noteClick(e) {
+        var tb = e.target.closest('[data-ntab]'); if (tb) { if (S.noteTab !== tb.dataset.ntab) { S.noteTab = tb.dataset.ntab; renderNotes(); } return; }
+        var dy = e.target.closest('[data-diary]'); if (dy) { S.diaryOpen = dy.dataset.diary; renderNotes(); this.scrollTop = 0; return; }
+        if (e.target.closest('[data-dcm]')) return sendDiaryComment(S.diaryOpen);
+        if (e.target.closest('[data-dask]')) return askDiary(S.diaryOpen);
         if (e.target.closest('[data-nnew]')) return editNote(null);
         var it = e.target.closest('[data-note]'); if (it) { S.noteOpen = it.dataset.note; renderNotes(); this.scrollTop = 0; return; }
         if (e.target.closest('[data-ncm]')) return sendNoteComment(S.noteOpen);
