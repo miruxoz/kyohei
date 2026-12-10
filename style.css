@@ -924,3 +924,6 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .overlay.above { z-index: 22; }      /* 채팅방 메뉴에서 연 것: 메뉴 위에 (뒤로가기 → 메뉴) */
 .le-p + .le-p { margin-top: 12px; }
 .le-p .le-ko { margin-top: 6px; }
+
+/* 답장 안 받을래요 (3분 넘게 입력 중일 때) */
+.stop-wait { align-self: flex-start; margin: 6px 0 0 2px; padding: 5px 12px; border-radius: 999px; font-size: 12px; background: var(--fill); color: inherit; opacity: .8; }

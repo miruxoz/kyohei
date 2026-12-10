@@ -899,7 +899,8 @@
         var html = start > 0 ? '<button type="button" class="more" id="more">▲ 이전 대화 더 보기</button>' : '';
         if (!rows.length) html += '<div class="empty">' + esc(aiName()) + '에게 첫 메시지를 보내 보세요</div>';
         html += rowsHTML(rows.slice(start));
-        if (S.running || revealing()) html += '<div class="row ai gap">' + avatarHTML() + '<div class="col"><div class="line"><div class="bub tail"><span class="typing-dots"><i></i><i></i><i></i></span></div></div></div></div>';
+        if (S.running || revealing()) html += '<div class="row ai gap">' + avatarHTML() + '<div class="col"><div class="line"><div class="bub tail"><span class="typing-dots"><i></i><i></i><i></i></span></div></div>' +
+            (S.running && S.runAt && Date.now() - S.runAt >= STOP_AFTER ? '<button type="button" class="stop-wait" data-stopwait>답장 안 받을래요</button>' : '') + '</div></div>';
         log.innerHTML = html;
         $$('[data-row]', log).forEach(function (el) {         // 처음 그릴 땐 그냥, 그 뒤에 새로 생긴 말풍선만 톡
             var id = el.dataset.row;
@@ -996,29 +997,66 @@
     async function kick() {
         clearTimeout(S.timer); S.timer = null;
         if (S.running) { S.again = true; return; }
-        S.running = true; renderChat();
+        var stopped = startWait(true);
         var mine = (S.chat.chat || []).filter(function (r) { return r.from === 'me' && r.at > (S.chat.answered_upto || ''); });
         try {
             await Promise.all(S.saving.map(function (j) { return j.catch(function () {}); }));
             var old = S.chat.updated_at;
-            var res = await Core.runAI('chat');
-            if (res !== 'failure') {
+            var res = await Promise.race([Core.runAI('chat'), stopped]);
+            if (res === 'stopped') { /* 세이가 「답장 안 받을래요」 */ }
+            else if (res !== 'failure') {
                 adoptNew(await Core.reloadUntilChanged(CHAT, EMPTY(), old, res === 'success' ? 6 : 1));
                 renderChat();
                 if (!answered(mine)) await waitReply(mine);     // 아직 안 보이면 조금 더 지켜보기
             }
-            if (answered(mine)) {
+            if (S.stopped || answered(mine)) {
                 mine.forEach(function (r) { delete S.failed[r.id]; });
             } else {
                 mine.forEach(function (r) { S.failed[r.id] = 1; });
                 toast('답장을 못 받았어요. GitHub → Actions → ai 기록을 확인해 주세요', 4500);
             }
         } catch (e) {
-            mine.forEach(function (r) { S.failed[r.id] = 1; });
-            toast(errText(e), 3500);
+            if (!S.stopped) { mine.forEach(function (r) { S.failed[r.id] = 1; }); toast(errText(e), 3500); }
         }
-        S.running = false; renderChat(); clearNotices();
+        endWait();
         if (S.again) { S.again = false; kick(); }
+    }
+
+    // ---------------------------------------------------------------- 「답장 안 받을래요」: 3분 넘게 입력 중이면 그만 기다리기
+    var STOP_AFTER = 3 * 60 * 1000;
+    function startWait(dispatched) {
+        S.running = true; S.stopped = false; S.runAt = Date.now(); S.dispAt = dispatched ? S.runAt : 0;
+        clearTimeout(S.stopTimer); S.stopTimer = setTimeout(function () { if (S.running) renderChat(); }, STOP_AFTER + 50);
+        renderChat();
+        return new Promise(function (r) { S.stopFn = function () { r('stopped'); }; });
+    }
+    function endWait() {
+        clearTimeout(S.stopTimer); S.stopFn = null; S.runAt = 0;
+        S.running = false; renderChat(); clearNotices();
+    }
+    async function stopWait() {
+        if (!S.running || S.stopped) return;
+        if (!(await confirmBox('기다리기를 그만둘까요? 보낸 메시지는 그대로 남고, ' + shortAi() + '는 거기에 답장하지 않아요.', '그만두기'))) return;
+        if (!S.running) return;
+        var since = S.dispAt;
+        S.stopped = true; S.again = false; clearTimeout(S.timer); S.timer = null;
+        var last = (S.chat.chat || []).reduce(function (a, r) { return r.from === 'me' && r.at > a ? r.at : a; }, '');
+        if (S.stopFn) S.stopFn();
+        // 이 앱이 보낸 답장 실행이 아직 돌거나 줄 서 있으면 멈추기
+        if (since) {
+            try {
+                ((await Core.api('/actions/workflows/ai.yml/runs?event=workflow_dispatch&per_page=10')).workflow_runs || []).forEach(function (r) {
+                    if (r.status !== 'completed' && Date.parse(r.created_at) >= since - 15000) Core.api('/actions/runs/' + r.id + '/cancel', { method: 'POST' }).catch(function () {});
+                });
+            } catch (e) {}
+        }
+        // 「이미 답한 걸로」: 예약 실행·다시 열기 때도 이 메시지들엔 답장 안 함
+        if (last) {
+            S.chat.answered_upto = last > (S.chat.answered_upto || '') ? last : S.chat.answered_upto;
+            Core.modifyJSON(CHAT, EMPTY(), function (d) { if (last > (d.answered_upto || '')) d.answered_upto = last; }, '답장 안 받기')
+                .then(function (d) { adopt(d); renderChat(); }).catch(function (e) { toast(errText(e)); });
+        }
+        toast('기다리기를 그만뒀어요', 2500);
     }
 
     // 내가 보낸 말에 답이 달렸는지 (AI가 answered_upto 를 올려 둠)
@@ -1028,8 +1066,9 @@
     }
     // 답장이 늦게 저장되거나 GitHub가 옛 파일을 줄 때: 10초마다 최대 약 6분 더 확인
     async function waitReply(mine) {
-        for (var i = 0; i < 36 && !answered(mine); i++) {
+        for (var i = 0; i < 36 && !answered(mine) && !S.stopped; i++) {
             await new Promise(function (r) { setTimeout(r, 10000); });
+            if (S.stopped) break;
             if (document.visibilityState !== 'visible') { i--; continue; }   // 화면 꺼져 있으면 기다리기만
             try { adoptNew((await Core.readJSON(CHAT, EMPTY())).data); renderChat(); } catch (e) {}
         }
@@ -1060,10 +1099,10 @@
         } catch (e) { return; }
         if (S.running || S.timer) return;
         if (!active) return kick();
-        S.running = true; renderChat();
+        startWait(false);
         await waitReply(mine);
-        if (!answered(mine)) mine.forEach(function (r) { S.failed[r.id] = 1; });
-        S.running = false; renderChat(); clearNotices();
+        if (!S.stopped && !answered(mine)) mine.forEach(function (r) { S.failed[r.id] = 1; });
+        endWait();
         if (S.again) { S.again = false; kick(); }
     }
 
@@ -3693,6 +3732,7 @@
             if (log.scrollTop < 60 && (S.chat.chat || []).length > S.shown) { S.shown += 200; renderChat(); }
         });
         var lastTap = { id: '', t: 0 };
+        log.addEventListener('click', function (e) { if (e.target.closest('[data-stopwait]')) stopWait(); });
         log.addEventListener('click', function (e) {           // 골라서 지우기: 말풍선 줄을 누르면 골라짐
             if (!S.picking || e.target.closest('#more')) return;
             var row = e.target.closest('[data-row]'); if (!row) return;
