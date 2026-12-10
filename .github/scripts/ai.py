@@ -1588,7 +1588,11 @@ def make_feed_reply(store, cfg, pid):
         pa = parent.get('acc')
         who = 'ksub' if pa in ('kmain', 'ksub', 'me') else pa
         what = (f"- {{user}}이(가) {ref}에 답글을 달았어. 그 답글을 받은 사람({acc_label(cfg, who)}, who: {who})이 {ref}에 답글을 달아. "
-                "필요하면 그 스레드의 다른 사람도 한 명 끼어들어도 돼.\n- 좋아요도 자연스럽게.")
+                "그 스레드에 있는 사람이나 다른 선수(등장인물)가 최대 2명까지 더 끼어들어도 돼 (자연스러울 때만, 0명도 괜찮아).\n"
+                + ("" if who == 'ksub' else
+                   f"- 만약 {ref} 내용이 {{ai}} 이야기(욕·흉·칭찬·놀리기·이름 부르기·둘 사이 이야기 등)라면 {{ai}}도 ksub 로 {ref}에 꼭 끼어들어 답글을 달아. "
+                   "(끼어드는 2명과 별개). 그 반응은 캐릭터 설정대로 자연스럽게.\n") +
+                "- 좋아요도 자연스럽게.")
     elif p.get('quote'):
         q = next((x for x in posts if x['id'] == p['quote']), None) or {}
         who = 'ksub' if q.get('acc') in ('kmain', 'ksub', 'me', None) else q['acc']
