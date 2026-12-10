@@ -795,6 +795,27 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .fd-pill.dark { background: var(--fd-text); color: #fff; border-color: var(--fd-text); }
 .fd-ubio { margin-top: 4px; font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
 .fd-fol button { color: inherit; font: inherit; padding: 0; }
+/* 이어진 답글: 위 글들과 세로 줄로 연결 */
+.fp.anc { border-bottom: 0; padding-bottom: 0; }
+.fp.anc .fp-row { position: relative; }
+.fp.anc .fp-row::before { content: ''; position: absolute; left: 20px; top: 46px; bottom: -14px; width: 2px; background: #cfd9de; }
+.fp.anc + .fp.big { padding-top: 6px; }
+/* 알림 */
+.fn-row { display: flex; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--fd-sep); }
+.fn-row.new { background: color-mix(in srgb, var(--accent) 7%, var(--fd-bg)); }
+.fn-i { flex: none; width: 34px; display: flex; justify-content: flex-end; padding-top: 4px; color: var(--fd-sub); }
+.fn-i svg.i { width: 26px; height: 26px; stroke-width: 1.8; }
+.fn-i.like { color: #f91880; } .fn-i.like svg.i { fill: currentColor; }
+.fn-i.rt, .fn-i.quote { color: #00ba7c; }
+.fn-i.reply { color: #1d9bf0; }
+.fn-b { flex: 1; min-width: 0; }
+.fn-avs { display: flex; gap: 4px; margin-bottom: 6px; }
+.fn-t { font-size: 15px; line-height: 1.4; }
+.fn-s { margin-top: 4px; color: var(--fd-sub); font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+.fdw-menu button { position: relative; }
+.fdw-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accentText); font-style: normal; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.fd-me { position: relative; }
+.fd-dot { position: absolute; right: 6px; top: 8px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: 2px solid var(--fd-bg); }
 /* 프로필 */
 .fd-prof { border-bottom: 1px solid var(--fd-sep); }
 .fd-head { position: relative; height: calc(var(--safe-t) + 130px); }
