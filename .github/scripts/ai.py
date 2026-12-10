@@ -931,7 +931,12 @@ NUDGE_MAX = 3          # 하루 선톡 (이어지는 얘기 · 생각났어 · �
 POKE_MAX = 3           # 하루 답장 재촉 (따로 셈)
 QUIET = (0, 6)         # 0시 ~ 6시는 안 보냄
 WAKE = 8               # '잘게' 하면 다음 날 아침 8시까지 아무것도 안 보냄
-GAP = timedelta(hours=2)
+GAP = timedelta(hours=1, minutes=30)      # 마지막 대화 뒤로 이만큼 지나야 선톡 고민 시작
+NUDGE_ODDS = [(2.5, 0.3), (3, 0.6), (99, 0.95)]   # 지난 시간(시간 단위)별 보낼 확률: 1.5~2.5시간 30% · ~3시간 60% · 그 뒤 거의 무조건
+
+
+def nudge_odds(hours):
+    return next(p for h, p in NUDGE_ODDS if hours < h)
 MORNING = (6, 9)       # 아침 인사: 6시 ~ 8시대 (예약 실행이 늦으면 9시 전까지는 늦게라도)
 MORNING_SURE = (7, 45) # 이 시각이 지나도록 안 보냈으면 무조건 보냄. 그 전엔 뽑기로 (매일 시간이 조금씩 다르게)
 
@@ -1038,7 +1043,8 @@ def make_nudge(store, cfg, force=False):
             return skip('오늘 횟수 다 씀')
         if not force:
             first = kind == 'nudge' and not sent and t.hour < 10       # 아침 첫 선톡은 잘 보내게
-            if random.random() > (0.5 if kind == 'poke' else 0.7 if first else 0.25):
+            odds = nudge_odds((t - datetime.fromisoformat(last['at'])).total_seconds() / 3600)
+            if random.random() > max(odds, 0.7 if first else 0):
                 return skip('이번엔 넘어감')
     last, day = rows[-1], t.strftime('%Y-%m-%d')      # 아침 인사일 땐 위 판단을 건너뛰니까 여기서 다시
     u = C(cfg, 'user_name')
