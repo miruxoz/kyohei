@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon2-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon2.png">
-<link rel="stylesheet" href="style.css?v=20261210j">
+<link rel="stylesheet" href="style.css?v=20261210k">
 </head>
 <body>
 <div id="app" class="hidden">
@@ -46,10 +46,12 @@
   <section id="tab-feed" class="tab hidden">
     <header class="bar center">
       <button type="button" class="ibtn back hidden" id="feed-back" aria-label="뒤로"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <h1 class="title" id="feed-title">피드</h1>
-      <button type="button" class="ibtn feed-lang" id="feed-lang" aria-label="자막 바꾸기">가</button>
+      <button type="button" class="fd-me" id="feed-me" aria-label="메뉴"></button>
+      <h1 class="title" id="feed-title"></h1>
+      <span class="ibtn ghost"></span>
     </header>
     <div id="feed" class="page scroll"></div>
+    <div id="feed-drawer" class="fd-drawer hidden"><div class="fdw-p"></div></div>
     <button type="button" class="feed-fab" id="feed-new" aria-label="글 쓰기"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5l4 4L9 19H5v-4z"/><path d="M13.5 6.5l4 4"/></svg></button>
   </section>
 
@@ -100,9 +102,9 @@
 <div id="viewer" class="viewer hidden"><img alt=""></div>
 <div id="toast" class="toast"></div>
 
-<script src="core.js?v=20261210j"></script>
-<script src="theme.js?v=20261210j"></script>
-<script src="qna.js?v=20261210j"></script>
-<script src="app.js?v=20261210j"></script>
+<script src="core.js?v=20261210k"></script>
+<script src="theme.js?v=20261210k"></script>
+<script src="qna.js?v=20261210k"></script>
+<script src="app.js?v=20261210k"></script>
 </body>
 </html>

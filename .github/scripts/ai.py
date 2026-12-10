@@ -1405,7 +1405,7 @@ JSON 배열 하나만 써. 다른 말은 쓰지 마. 항목마다 do 는 post ·
 '''
 
 
-def feed_ask(store, cfg, what, kind):
+def feed_ask(store, cfg, what, kind, images=None):
     posts = feed_of(store)['posts']
     lines, refs = feed_lines(store, cfg, posts)
     t = now()
@@ -1420,7 +1420,7 @@ def feed_ask(store, cfg, what, kind):
               + names(cfg, FEED_RULE).format() +
               f"\n# 이번에 할 것\n{names(cfg, what)}\n" + kao_rule(store))
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, max_tokens=6144,
-                         temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
+                         temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'), images=images)
     return feed_build(store, cfg, text, refs, model, kind)
 
 
@@ -1585,7 +1585,15 @@ def make_feed_reply(store, cfg, pid):
         what = (f"- {{user}}이(가) 방금 새 글 {ref}을(를) 썼어. {{ai}}은(는) ksub 로 {ref}에 답글을 달고 좋아요도 눌러.\n"
                 "- 선수들(등장인물) 중 0~2명이 답글이나 좋아요로 반응해도 돼 (선수들은 둘 사이를 알아).\n- 팬은 못 봐.")
     what += '\n- 새 글(post)은 쓰지 마. 반응만.'
-    return feed_ask(store, cfg, what, 'reply')
+    imgs = []
+    if p.get('img'):                                  # 세이가 붙인 사진은 직접 보고 반응
+        try:
+            with open(path(p['img']), encoding='utf-8') as f:
+                imgs.append(('image/jpeg', base64.b64encode(unseal(f.read())).decode()))
+            what += f"\n- {{user}}이(가) {ref}에 붙인 사진을 첨부했어. 사진을 직접 보고 그 내용에 맞게 반응해."
+        except OSError:
+            print('[사진 못 읽음]')
+    return feed_ask(store, cfg, what, 'reply', imgs)
 
 
 def feed_ctx(store, cfg, hours=24):
