@@ -20,8 +20,10 @@ PUSH = 'data/push.json'
 
 def message(mode, patch, cfg, preview):
     name = C(cfg, 'ai_name')
+    if mode in ('chat', 'nudge') and patch.get('call_new'):
+        return name, '📞 전화가 왔어요', 'chat'
     if mode in ('chat', 'nudge'):
-        rows = patch.get('chat') or []
+        rows = [r for r in patch.get('chat') or [] if r.get('kind') != 'call']
         if not rows:
             return None
         if not preview:

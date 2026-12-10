@@ -22,7 +22,8 @@
         chat: EMPTY(), conf: {}, draft: {}, theme: { use: 'candy', dark: 'night', mine: [], emoji: [] }, push: null,
         tab: 'chat', shown: 200, running: false, again: false, timer: null, saving: [], failed: {}, letterBusy: {},
         lang: localStorage.getItem('sub_lang') === 'ja' ? 'ja' : 'ko',
-        letterOpen: null, setPage: null, loaded: false, stamps: { packs: [] }, hide: {}, revealT: null, lastType: 0, picking: false, sel: {}
+        letterOpen: null, setPage: null, loaded: false, stamps: { packs: [] }, hide: {}, revealT: null, lastType: 0, picking: false, sel: {},
+        callOpen: null, callSeen: {}, callSkip: {}, callOld: {}
     };
 
     // ---------------------------------------------------------------- 작은 도구
@@ -779,7 +780,8 @@
 
     function bubbleHTML(r, opts) {
         var raw = String(r.text || ''), shown = r.from === 'me' ? stripOOC(raw) : raw, inner, cls = 'bub';
-        if (r.stamp) { cls += ' stamp'; inner = stampImg(r.stamp, 'stamp-img'); opts = null; }
+        if (r.kind === 'call') { cls += ' callbub'; inner = callRowHTML(r); }
+        else if (r.stamp) { cls += ' stamp'; inner = stampImg(r.stamp, 'stamp-img'); opts = null; }
         else if (r.from === 'me' && !shown && !r.img) { cls += ' chip'; inner = 'OOC'; }
         else if (r.img) {
             cls += ' with-pic';
@@ -955,6 +957,7 @@
         if (S.tab === 'feed' && S.loaded) renderFeed();
         qnaDot();
         if (S.calOn) renderCal();
+        if (S.loaded) callCheck();
     }
 
     // ---------------------------------------------------------------- 보내기
@@ -998,7 +1001,7 @@
         clearTimeout(S.timer); S.timer = null;
         if (S.running) { S.again = true; return; }
         var stopped = startWait(true);
-        var mine = (S.chat.chat || []).filter(function (r) { return r.from === 'me' && r.at > (S.chat.answered_upto || ''); });
+        var mine = (S.chat.chat || []).filter(function (r) { return r.from === 'me' && r.kind !== 'call' && r.at > (S.chat.answered_upto || ''); });
         try {
             await Promise.all(S.saving.map(function (j) { return j.catch(function () {}); }));
             var old = S.chat.updated_at;
@@ -1040,7 +1043,7 @@
         if (!S.running) return;
         var since = S.dispAt;
         S.stopped = true; S.again = false; clearTimeout(S.timer); S.timer = null;
-        var last = (S.chat.chat || []).reduce(function (a, r) { return r.from === 'me' && r.at > a ? r.at : a; }, '');
+        var last = (S.chat.chat || []).reduce(function (a, r) { return r.from === 'me' && r.kind !== 'call' && r.at > a ? r.at : a; }, '');
         if (S.stopFn) S.stopFn();
         // 이 앱이 보낸 답장 실행이 아직 돌거나 줄 서 있으면 멈추기
         if (since) {
@@ -1090,7 +1093,7 @@
     // 앱을 다시 열었을 때: 답 안 달린 내 말이 있으면 → 답장 담당이 일하는 중이면 기다리고, 아니면 다시 요청
     async function resume() {
         if (!S.loaded || S.running || S.timer || S.saving.length) return;
-        var mine = (S.chat.chat || []).filter(function (r) { return r.from === 'me' && r.at > (S.chat.answered_upto || ''); });
+        var mine = (S.chat.chat || []).filter(function (r) { return r.from === 'me' && r.kind !== 'call' && r.at > (S.chat.answered_upto || ''); });
         if (!mine.some(function (r) { return r.img || r.stamp || stripOOC(r.text || ''); })) return;
         var active;
         try {
@@ -1205,6 +1208,12 @@
     function bubbleMenu(el) {
         if (S.picking) return;
         var r = findRow(el.dataset.id); if (!r || r._pending) return;
+        if (r.kind === 'call') return sheet('통화 기록', [{ label: '✕ 삭제', fn: async function () {
+            if (!(await confirmBox('이 통화 기록을 지울까요?', '삭제'))) return;
+            S.chat.chat = S.chat.chat.filter(function (x) { return x.id !== r.id; }); renderChat();
+            Core.modifyJSON(CHAT, EMPTY(), function (d) { d.chat = (d.chat || []).filter(function (x) { return x.id !== r.id; }); }, '삭제')
+                .then(function (d) { adopt(d); renderChat(); }).catch(function (e) { toast(errText(e)); reloadChat(true); });
+        } }]);
         sheet(r.stamp ? '스탬프 · ' + r.stamp.mean : stripOOC(r.text) || (r.img ? '사진' : 'OOC'), [
             { label: '↩ 답장', fn: function () { setReply(r.id); } },
             { label: r.fav ? '♡ 하트 빼기' : '♥ 하트', fn: function () { patchRow(r.id, function (x) { if (x.fav) delete x.fav; else x.fav = true; }, '하트'); } },
@@ -1230,6 +1239,236 @@
             } }
         ].filter(Boolean));
     }
+
+    // ---------------------------------------------------------------- 전화 (글자로 통화 · 아이폰 통화 화면처럼)
+    //   chat.json calls = [{ id, by: ai|me, at, state: ring|on|end|missed|declined, start, end, upto, lines: [{id, from, text, tr?, at}] }]
+    //   채팅에는 { kind: 'call', call: id } 줄이 통화 기록으로 남음. 쿄헤이 말은 GitHub Actions(ai.py call)가 만듦
+    var CALL_RING = 2 * 60 * 1000;
+    var CI = {
+        phone: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.6 3.2c.5-.1 1 .2 1.2.6l1.6 3.6c.2.5.1 1-.3 1.4L7.5 10.3a11.6 11.6 0 0 0 6.2 6.2l1.5-1.6c.4-.4.9-.5 1.4-.3l3.6 1.6c.5.2.7.7.6 1.2l-.5 2.6c-.1.6-.6 1-1.2 1C10.4 20.8 3.2 13.6 3 5.2c0-.6.4-1.1 1-1.2z"/></svg>',
+        speaker: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.3v13.4l-4.8-4.2H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a8 8 0 0 1 0 11"/></svg>',
+        video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="12.5" height="10" rx="2.5" fill="currentColor"/><path fill="currentColor" d="M16.5 11l4.5-3v8l-4.5-3z"/></svg>',
+        mute: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3.5" width="6" height="11" rx="3" fill="currentColor"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M6 11.5a6 6 0 0 0 12 0M12 17.5V20.5M4.5 4l15 16"/></svg>',
+        add: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>',
+        keypad: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="6" cy="5" r="1.7"/><circle cx="12" cy="5" r="1.7"/><circle cx="18" cy="5" r="1.7"/><circle cx="6" cy="10.5" r="1.7"/><circle cx="12" cy="10.5" r="1.7"/><circle cx="18" cy="10.5" r="1.7"/><circle cx="6" cy="16" r="1.7"/><circle cx="12" cy="16" r="1.7"/><circle cx="18" cy="16" r="1.7"/><circle cx="12" cy="21.3" r="1.7"/></svg>',
+        send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 19V6M6.5 11.5L12 6l5.5 5.5"/></svg>'
+    };
+    function callsOf() { return S.chat.calls || []; }
+    function callById(id) { return callsOf().filter(function (c) { return c.id === id; })[0] || null; }
+    function callState(c) {
+        if (!c) return 'end';
+        var st = c.state || 'ring';
+        return st === 'ring' && Date.now() - Date.parse(c.at) > CALL_RING ? 'missed' : st;
+    }
+    function callLive() { return callsOf().filter(function (c) { var st = callState(c); return st === 'ring' || st === 'on'; }).pop() || null; }
+    function mmss(ms) { var s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60); return (m < 10 ? '0' : '') + m + ':' + (s % 60 < 10 ? '0' : '') + (s % 60); }
+    function callDur(c) { return c && c.start && c.end ? mmss(Date.parse(c.end) - Date.parse(c.start)) : ''; }
+
+    // 채팅에 남는 통화 기록 말풍선
+    function callRowHTML(r) {
+        var c = callById(r.call), st = callState(c), mine = r.from === 'me', t, sub = '';
+        if (!c) t = '음성통화';
+        else if (st === 'on') { t = '통화 중'; sub = '눌러서 돌아가기'; }
+        else if (st === 'ring') { t = mine ? '전화 거는 중…' : '전화가 오고 있어요'; sub = '눌러서 보기'; }
+        else if (st === 'missed') t = mine ? '응답 없음' : '부재중 전화';
+        else if (st === 'declined') t = mine ? '거절된 통화' : '거절한 통화';
+        else if (!c.start) t = '취소된 통화';
+        else { t = '음성통화'; sub = callDur(c); }
+        var miss = st === 'missed' || st === 'declined' || (c && st === 'end' && !c.start);
+        return '<span class="cr' + (miss ? ' miss' : '') + '" data-callrow="' + esc(r.call || '') + '"><span class="cr-i">' + CI.phone + '</span><span class="cr-t"><b>' + esc(t) + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span></span>';
+    }
+
+    // 저장: 화면엔 바로, chat.json 엔 같은 걸 한 번 더 (그 사이 바뀐 게 있어도 겹치지 않게)
+    function callSave(id, fn, msg) {
+        var c = callById(id); if (c) fn(c);
+        renderCall(); renderChatSoon();
+        var job = Core.modifyJSON(CHAT, EMPTY(), function (d) {
+            d.calls = d.calls || [];
+            var x = d.calls.filter(function (y) { return y.id === id; })[0];
+            if (x) fn(x);
+        }, msg || '통화').then(function (d) { adopt(d); renderCall(); renderChatSoon(); });
+        S.saving.push(job);
+        job.catch(function (e) { toast('저장 못 했어요: ' + errText(e), 3000); }).then(function () { S.saving = S.saving.filter(function (j) { return j !== job; }); });
+        return job;
+    }
+
+    async function startCall() {
+        var live = callLive();
+        if (live) return openCall(live.id);
+        var id = uid('call'), at = stamp();
+        var c = { id: id, by: 'me', at: at, state: 'ring', lines: [] };
+        var row = { id: 'r' + id, from: 'me', kind: 'call', call: id, text: '', at: at };
+        S.chat.calls = callsOf().concat([c]); S.chat.chat.push(row);
+        openCall(id); renderChat(true);
+        var job = Core.modifyJSON(CHAT, EMPTY(), function (d) {
+            d.calls = (d.calls || []).concat([JSON.parse(JSON.stringify(c))]).slice(-30);
+            d.chat = d.chat || []; d.chat.push(Object.assign({}, row));
+        }, '전화 걸기').then(function (d) { adopt(d); renderCall(); });
+        S.saving.push(job);
+        job.catch(function () {}).then(function () { S.saving = S.saving.filter(function (j) { return j !== job; }); });
+        try { await job; } catch (e) { toast('전화를 못 걸었어요: ' + errText(e), 3500); closeCall(); return; }
+        callKick();
+    }
+
+    // 쿄헤이 차례: Actions 로 ai.py call 실행 → 새 말 받아 오기
+    async function callKick() {
+        var id = S.callOpen; if (!id) return;
+        if (S.callBusy) { S.callAgain = true; return; }
+        clearTimeout(S.callT); S.callT = null;
+        S.callBusy = true; S.callErr = false; renderCall();
+        try {
+            await Promise.all(S.saving.map(function (j) { return j.catch(function () {}); }));
+            var old = S.chat.updated_at;
+            var res = await Core.runAI('call', { date: id });
+            if (res !== 'failure') adoptNew(await Core.reloadUntilChanged(CHAT, EMPTY(), old, res === 'success' ? 6 : 1));
+            var c = callById(id);
+            if (res === 'failure' && c && callState(c) === 'on') S.callErr = true;
+            if (c && c.by === 'me' && c.state === 'ring' && callState(c) === 'ring') {          // 끝내 안 받음
+                callSave(id, function (x) { if (x.state === 'ring') x.state = 'missed'; }, '응답 없음');
+            }
+        } catch (e) { S.callErr = true; }
+        S.callBusy = false; renderCall();
+        if (S.callAgain && S.callOpen === id) { S.callAgain = false; callKick(); }
+    }
+    function callSoon() { clearTimeout(S.callT); S.callT = setTimeout(function () { var ta = $('#cl-in'); if (ta && ta.value.trim()) return callSoon(); callKick(); }, 3500); }
+
+    function callSay() {
+        var ta = $('#cl-in'), text = ta && ta.value.trim(), id = S.callOpen, c = callById(id);
+        if (!text || !c || callState(c) !== 'on') return;
+        ta.value = ''; $('#cl-send').classList.add('off');
+        var line = { id: uid('l'), from: 'me', text: text, at: stamp() };
+        callSave(id, function (x) { x.lines = x.lines || []; if (!x.lines.some(function (y) { return y.id === line.id; })) x.lines.push(Object.assign({}, line)); }, '통화');
+        S.callSeen[line.id] = 1;
+        callSoon();
+    }
+    function callAnswer() {
+        var id = S.callOpen;
+        callSave(id, function (x) { if (x.state === 'ring') { x.state = 'on'; x.start = stamp(); } }, '전화 받기').then(callKick, function () {});
+    }
+    function callHang() {
+        var id = S.callOpen, c = callById(id); if (!c) return closeCall();
+        var st = callState(c);
+        if (st === 'ring') callSave(id, function (x) { if (x.state === 'ring') x.state = x.by === 'ai' ? 'declined' : 'end'; }, '전화 끊기');
+        else if (st === 'on') callSave(id, function (x) { if (x.state === 'on') { x.state = 'end'; x.end = stamp(); x.end_by = 'me'; } }, '통화 끝');
+        S.callBye = Date.now(); renderCall();
+        setTimeout(closeCall, 1100);
+    }
+
+    function openCall(id) {
+        var el = $('#call');
+        if (!el) { el = document.createElement('div'); el.id = 'call'; el.className = 'call'; document.body.appendChild(el); bindCall(el); }
+        if (S.callOpen !== id) { S.callSeen = {}; S.callOld = {}; el.dataset.sig = ''; (callById(id) || { lines: [] }).lines.forEach(function (l) { S.callSeen[l.id] = 1; }); }
+        S.callOpen = id; S.callBye = 0; S.callDone = false;
+        el.classList.remove('hidden'); document.documentElement.classList.add('in-call');
+        clearInterval(S.callTick); S.callTick = setInterval(callTick, 1000);
+        renderCall();
+    }
+    function closeCall() {
+        var el = $('#call'); if (el) { el.classList.add('hidden'); el.dataset.sig = ''; }
+        document.documentElement.classList.remove('in-call');
+        clearInterval(S.callTick); clearTimeout(S.callT); clearTimeout(S.callRevealT);
+        S.callOpen = null; S.callBye = 0; renderChat();
+    }
+    function callTick() {
+        var c = callById(S.callOpen);
+        if (!c) return;
+        var st = callState(c);
+        if (!S.callBye && (st === 'missed' || st === 'declined' || st === 'end') && !S.callDone) {    // 상대가 끊었거나 안 받음
+            S.callDone = true; renderCall(); setTimeout(closeCall, st === 'end' && c.start ? 1600 : 2200); return;
+        }
+        var t = $('#cl-st'); if (t && st === 'on' && c.start && !S.callBye) t.textContent = mmss(Date.now() - Date.parse(c.start));
+    }
+
+    // 새로 온 쿄헤이 말은 한 줄씩 (말하는 속도처럼)
+    function callReveal() {
+        var c = callById(S.callOpen); if (!c) return;
+        var next = (c.lines || []).filter(function (l) { return !S.callSeen[l.id]; })[0];
+        if (!next || S.callRevealT) return;
+        S.callRevealT = setTimeout(function () { S.callRevealT = null; S.callSeen[next.id] = 1; renderCall(); }, Math.min(2600, 500 + String(next.tr || next.text || '').length * 45));
+    }
+    function callLineText(l) { return l.from === 'ai' && l.tr && S.lang === 'ko' ? trOf(l) : l.text || ''; }
+
+    function renderCall() {
+        var el = $('#call'); if (!el || !S.callOpen) return;
+        var c = callById(S.callOpen) || { lines: [], state: 'end' }, st = callState(c);
+        var incoming = st === 'ring' && c.by === 'ai' && !S.callBye, talking = st === 'on' && !S.callBye;
+        var status = S.callBye ? '통화 종료'
+            : st === 'ring' ? (c.by === 'ai' ? '휴대전화' : '발신 중…')
+            : st === 'on' ? (c.start ? mmss(Date.now() - Date.parse(c.start)) : '연결 중…')
+            : st === 'missed' ? (c.by === 'me' ? '응답 없음' : '부재중 전화')
+            : st === 'declined' ? '통화 거절됨' : '통화 종료';
+        // 틀(배경 · 버튼 · 입력 칸)은 모양이 바뀔 때만 새로 → 글 쓰는 중에 키보드가 내려가지 않게
+        var sig = (incoming ? 'inc' : talking ? 'on' : 'off') + ':' + (S.conf.ai_photo || '');
+        if (el.dataset.sig !== sig) {
+            el.dataset.sig = sig;
+            var p = S.conf.ai_photo, bg = p ? (picURL[p] ? '<img alt="" src="' + picURL[p] + '">' : '<img alt="" data-src="' + esc(p) + '">') : '';
+            var btn = function (k, label, cls) { return '<button type="button" class="cl-b ' + (cls || '') + '" data-cl="' + k + '"><span class="cl-c">' + CI[k === 'end' ? 'phone' : k] + '</span><small>' + label + '</small></button>'; };
+            el.className = 'call' + (incoming ? ' inc' : '');
+            el.innerHTML = '<div class="cl-bg">' + bg + '</div>' +
+                '<div class="cl-head"><div class="cl-nm">' + esc(shortAi()) + '</div><div class="cl-st" id="cl-st"></div></div>' +
+                '<div class="cl-mid"></div>' +
+                (incoming
+                    ? '<div class="cl-inc"><button type="button" class="cl-b" data-cl="decline"><span class="cl-c red">' + CI.phone + '</span><small>거절</small></button>' +
+                      '<button type="button" class="cl-b" data-cl="answer"><span class="cl-c green">' + CI.phone + '</span><small>응답</small></button></div>'
+                    : (talking ? '<div class="cl-say"><textarea id="cl-in" rows="1" placeholder="말하기…" enterkeyhint="send"></textarea><button type="button" id="cl-send" class="off" data-cl="say" aria-label="말하기">' + CI.send + '</button></div>' : '') +
+                      '<div class="cl-grid">' + btn('speaker', '스피커') + btn('video', '영상통화', 'dim') + btn('mute', '소리 끔') +
+                      btn('add', '통화 추가', 'dim') + btn('end', '종료', 'end') + btn('keypad', '키패드') + '</div>');
+            loadPics(el);
+        }
+        $('#cl-st').textContent = status;
+        $$('[data-cl="speaker"]', el).forEach(function (b) { b.classList.toggle('on', !!S.callSpk); });
+        $$('[data-cl="mute"]', el).forEach(function (b) { b.classList.toggle('on', !!S.callMute); });
+        var shown = (c.lines || []).filter(function (l) { return S.callSeen[l.id]; });
+        var waiting = talking && (S.callBusy || shown.length < (c.lines || []).length);
+        var mid = el.querySelector('.cl-mid'), sub = mid.querySelector('.cl-sub');
+        var keep = !sub || sub.scrollHeight - sub.scrollTop - sub.clientHeight < 40;
+        mid.innerHTML = shown.length || waiting || S.callErr ? '<div class="cl-sub">' + shown.map(function (l) {
+            return '<div class="cl-l ' + (l.from === 'ai' ? 'ai' : 'me') + (S.callOld[l.id] ? '' : ' new') + '">' + esc(callLineText(l)) + '</div>';
+        }).join('') + (waiting ? '<div class="cl-l ai wait"><span class="typing-dots"><i></i><i></i><i></i></span></div>' : '') +
+            (S.callErr && !S.callBusy ? '<button type="button" class="cl-err" data-cl="retry">📶 신호가 약해서 못 들었어요 · 다시 듣기</button>' : '') + '</div>' : '';
+        shown.forEach(function (l) { S.callOld[l.id] = 1; });
+        var nsub = mid.querySelector('.cl-sub'); if (nsub && keep) nsub.scrollTop = nsub.scrollHeight;
+        callReveal();
+    }
+    function bindCall(el) {
+        // 보내기 버튼을 눌러도 입력 칸이 포커스를 잃지 않게 (안 그러면 버튼판이 다시 나오면서 버튼이 밀려남 · 키보드도 그대로)
+        el.addEventListener('pointerdown', function (e) { if (e.target.closest('#cl-send')) e.preventDefault(); });
+        el.addEventListener('mousedown', function (e) { if (e.target.closest('#cl-send')) e.preventDefault(); });
+        el.addEventListener('click', function (e) {
+            var b = e.target.closest('[data-cl]'); if (!b) return;
+            var k = b.dataset.cl;
+            if (k === 'end' || k === 'decline') callHang();
+            else if (k === 'answer') callAnswer();
+            else if (k === 'say') callSay();
+            else if (k === 'retry') { S.callErr = false; callKick(); }
+            else if (k === 'speaker') { S.callSpk = !S.callSpk; renderCall(); }
+            else if (k === 'mute') { S.callMute = !S.callMute; renderCall(); }
+            else if (k === 'keypad') { var ta = $('#cl-in'); if (ta) ta.focus(); }
+        });
+        el.addEventListener('input', function (e) {
+            if (e.target.id !== 'cl-in') return;
+            $('#cl-send').classList.toggle('off', !e.target.value.trim());
+            e.target.style.height = 'auto'; e.target.style.height = Math.min(110, e.target.scrollHeight) + 'px';
+        });
+        el.addEventListener('keydown', function (e) {
+            if (e.target.id === 'cl-in' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); callSay(); }
+        });
+    }
+    // 쿄헤이가 건 전화가 울리고 있으면 바로 받는 화면
+    function callCheck() {
+        if (S.callOpen) { renderCall(); return; }
+        var c = callsOf().filter(function (x) { return x.by === 'ai' && callState(x) === 'ring' && !S.callSkip[x.id]; }).pop();
+        if (!c) return;
+        S.callSkip[c.id] = 1;
+        openCall(c.id);
+        try { if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]); } catch (e) {}
+    }
+    async function callRowTap(id) {
+        var c = callById(id), st = callState(c);
+        if (c && (st === 'ring' || st === 'on')) return openCall(id);
+        if (await confirmBox(shortAi() + '에게 전화할까요?', '📞 걸기')) startCall();
+    }
+
 
     // ---------------------------------------------------------------- 검색 · 하트 모아 보기 · 보관함 (겹쳐 뜨는 화면)
     function overlay(title, bodyHTML, search) {
@@ -3624,6 +3863,7 @@
         if (TABS.indexOf(S.tab) < 0) go('chat');
         clearNotices();
         resume();
+        callCheck();
     }
 
     // 아이폰 키보드: 보이는 높이에 맞춰 화면 크기 조절 (입력창이 키보드에 안 가려지게)
@@ -3732,7 +3972,10 @@
             if (log.scrollTop < 60 && (S.chat.chat || []).length > S.shown) { S.shown += 200; renderChat(); }
         });
         var lastTap = { id: '', t: 0 };
-        log.addEventListener('click', function (e) { if (e.target.closest('[data-stopwait]')) stopWait(); });
+        log.addEventListener('click', function (e) {
+            if (e.target.closest('[data-stopwait]')) stopWait();
+            var cr = e.target.closest('[data-callrow]'); if (cr && !S.picking) callRowTap(cr.dataset.callrow);
+        });
         log.addEventListener('click', function (e) {           // 골라서 지우기: 말풍선 줄을 누르면 골라짐
             if (!S.picking || e.target.closest('#more')) return;
             var row = e.target.closest('[data-row]'); if (!row) return;
@@ -3764,6 +4007,7 @@
         $('#reply-bar').addEventListener('click', function (e) { if (e.target.closest('.rb-x')) clearReply(); else if (S.replyTo) jumpTo(S.replyTo); });
         $('#viewer').onclick = function () { this.classList.add('hidden'); };
         $('#btn-search').onclick = openSearch;
+        $('#btn-call').onclick = function () { callRowTap(null); };
         $('#btn-menu').onclick = openChatMenu;
         $('#cmenu').onclick = function (e) {
             var b = e.target.closest('[data-cm]'); if (!b) return;
