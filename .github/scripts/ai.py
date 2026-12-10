@@ -641,6 +641,24 @@ JA_RULES = {      # 설정 → AI → 일본어 비율
 }
 
 
+KAO_FIND = re.compile(r'[٩ヾ\\o]?[(（][^()（）\n가-힣]{1,16}[)）][۶ﻭノﾉ/o♡]?')
+KAO_PLAIN = re.compile(r'[\sA-Za-z0-9ぁ-ゖァ-ヺー一-龯、。,.!?！？:：]')
+
+
+def kao_rule(store, n=30):
+    """최근 쿄헤이 말풍선에서 쓴 카오모지를 세서 '또 쓰지 마'로 알려 줌 (규칙만으론 자기가 뭘 썼는지 몰라서)"""
+    seen = {}
+    for r in [r for r in store['view'] if r.get('from') == 'ai' and not r.get('stamp') and not r.get('img')][-n:]:
+        for k in KAO_FIND.findall(r.get('text') or ''):
+            if KAO_PLAIN.sub('', k.strip('(（)）٩ヾ\\o۶ﻭノﾉ/♡')):     # 괄호 안이 기호여야 카오모지 ((笑) · (사진…) 은 빼고)
+                seen[k] = seen.get(k, 0) + 1
+    if not seen:
+        return ''
+    top = sorted(seen.items(), key=lambda x: -x[1])[:8]
+    return ('- 최근 네 말풍선에서 쓴 카오모지: ' + ', '.join(f'{k} {c}번' for k, c in top) +
+            '. 이번엔 이 카오모지들을 다시 쓰지 마. 카오모지는 꼭 어울릴 때만 쓰고, 쓸 거면 지금 기분에 맞는 새로운 걸로 (안 써도 돼).\n')
+
+
 def tr_rule(cfg):
     return names(cfg, JA_RULES.get(C(cfg, 'ja'), JA_RULES['all']))
 
@@ -762,6 +780,7 @@ def make_chat(store, cfg):
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
               f"{tr_rule(cfg)}\n"
+              f"{kao_rule(store)}"
               f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
               f"{names(cfg, SLEEP_RULE)}\n"
               f"{names(cfg, NOTE_RULE)}\n"
@@ -897,6 +916,7 @@ def make_nudge(store, cfg, force=False):
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
               f"{tr_rule(cfg)}\n"
+              f"{kao_rule(store)}"
               f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
               f"{names(cfg, NOTE_RULE)}\n"
               f"{names(cfg, EVENT_RULE)}\n"
