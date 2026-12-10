@@ -354,6 +354,7 @@
             var box = document.querySelector('#tabs [data-tab="' + tab + '"] .icon');
             if (!box) return;
             var im = t.iconImg[tab], on = t.iconImgOn[tab];
+            if (tab === 'feed' && !im) im = t.iconImg.m1 || t.iconImg.m2 || t.iconImg.m3;     // 예전에 받은 카톡 테마: 탭에 안 쓴 아이콘 중 하나로 (양옆과 안 겹침)
             box.innerHTML = icon(t.icons, tab);
             if (im && im.path && resolveImage) {
                 Promise.all([resolveImage(im.path, im.mime), on && on.path ? resolveImage(on.path, on.mime) : '']).then(function (u) {
