@@ -1150,12 +1150,12 @@
     }
     function closeOverlay(slide) {
         var o = $('#overlay');
-        if (!slide || matchMedia('(prefers-reduced-motion: reduce)').matches) { o.classList.add('hidden'); o.innerHTML = ''; return; }
+        if (!slide || matchMedia('(prefers-reduced-motion: reduce)').matches) { o.classList.add('hidden'); o.classList.remove('above'); o.innerHTML = ''; return; }
         o.classList.add('down');
-        setTimeout(function () { o.classList.add('hidden'); o.classList.remove('down'); o.innerHTML = ''; }, 220);
+        setTimeout(function () { o.classList.add('hidden'); o.classList.remove('down', 'above'); o.innerHTML = ''; }, 220);
     }
     function jumpTo(id) {
-        closeOverlay(); go('chat');
+        closeOverlay(); closeChatMenu(true); go('chat');
         var rows = S.chat.chat, idx = rows.findIndex(function (r) { return r.id === id; });
         if (idx < 0) return;
         S.shown = Math.max(S.shown, rows.length - idx + 20);
@@ -2277,7 +2277,7 @@
     function go(tab) {
         var changed = S.tab !== tab;
         S.tab = tab;
-        if (tab !== 'chat') openStampPanel(false);
+        if (tab !== 'chat') { openStampPanel(false); closeChatMenu(true); }
         $('#tabs').style.setProperty('--ti', TABS.indexOf(tab));
         if (changed) play($('#tab-' + tab), 'fade-in');
         TABS.forEach(function (t) {
@@ -3650,12 +3650,13 @@
             var k = b.dataset.cm;
             if (k === 'back') return closeChatMenu();
             if (k === 'sub') { S.lang = S.lang === 'ko' ? 'ja' : 'ko'; localStorage.setItem('sub_lang', S.lang); renderChatMenu(); $$('#cmenu img[data-cmi]').forEach(function (img) { assetURL(img.dataset.cmi, img.dataset.mime).then(function (u) { if (u) img.src = u; }); }); renderChat(); renderLetters(); if (S.letterOpen) renderLetter(); toast(S.lang === 'ko' ? '자막: 한국어' : '자막: 일본어 원문 + 해석'); return; }
+            if (k === 'favs' || k === 'notes' || k === 'qna' || k === 'cal') {     // 메뉴 위에 겹쳐 열기 → 뒤로가기 하면 메뉴로
+                if (k === 'favs') openFavs(); else if (k === 'notes') openNotes(); else if (k === 'qna') openQna(); else openCal();
+                $('#overlay').classList.add('above');
+                return;
+            }
             closeChatMenu(true);
             if (k === 'reload') { reloadChat(); toast('새로 읽었어요'); }
-            else if (k === 'favs') openFavs();
-            else if (k === 'notes') openNotes();
-            else if (k === 'qna') openQna();
-            else if (k === 'cal') openCal();
             else if (k === 'pick') startPick();
             else if (k === 'reset') resetChat();
             else { S.setPage = k === 'settings' ? null : k; stampOpen = null; go('settings'); renderSettings(); }

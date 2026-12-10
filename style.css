@@ -914,3 +914,5 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .fd-rbar .fd-to { margin: 0 0 6px 44px; }
 .fd-rbar .fd-mpick { position: absolute; left: 56px; right: 12px; bottom: 100%; top: auto; z-index: 7; margin: 0 0 6px; }
 #tab-feed.fd-post-mode #feed { padding-bottom: calc(var(--clear) + 76px); }
+
+.overlay.above { z-index: 22; }      /* 채팅방 메뉴에서 연 것: 메뉴 위에 (뒤로가기 → 메뉴) */
