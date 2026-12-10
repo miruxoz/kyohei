@@ -2427,7 +2427,7 @@
                 n += x.n || 0;
                 if (!st) tag = '<span class="us-ok">🟢 사용 중</span>';
                 else if (st.why === 'min') tag = '<span class="us-min">🟡 잠깐 막힘 ' + esc(timeLabel(st.at)) + '</span>';
-                else tag = '<span class="us-stop">🔴 ' + (st.why === 'day' ? '오늘 끝' : '막힘') + ' ' + esc(timeLabel(st.at)) + '</span>';
+                else tag = '<span class="us-stop">' + (st.why === 'day' ? '🔴 오늘 끝' : '⛔ 막힘') + ' ' + esc(timeLabel(st.at)) + '</span>';
                 if (st && (st.why !== 'min' || !worst)) worst = st.why === 'min' ? 'min' : 'stop';
                 return '<div class="us-m"><span class="us-name">' + esc(m) + '</span><b>' + (x.n || 0) + '번</b>' + tag + '</div>';
             }).join('');
@@ -2435,7 +2435,7 @@
             return '<div class="us-key' + (worst ? ' ' + worst : '') + '"><div class="us-kh"><b>' + esc(keyLabel(k)) + '</b><small>' + n + '번</small></div>' + lines + '</div>';
         }).join('');
         return '<div class="us-sum"><b>' + (total ? '오늘 ' + total + '번 불렀어요' : '오늘은 아직 안 불렀어요') + '</b><small>다음 초기화 ' + esc(resetLabel()) + '</small></div>' + rows +
-            '<div class="hint">우리 앱이 직접 센 숫자라 구글 쪽 숫자와 조금 다를 수 있어요.<br>🔴 오늘 끝 = 구글이 하루 한도가 찼다고 알려 줌<br>🟡 잠깐 막힘 = 1분 한도라 조금 뒤 풀려요<br>🔴 막힘 = 구글이 이유를 안 알려 줌<br>한 번 성공하면 다시 🟢로 바뀌어요.</div>';
+            '<div class="hint">우리 앱이 직접 센 숫자라 구글 쪽 숫자와 조금 다를 수 있어요.<br>🔴 오늘 끝 = 구글이 하루 한도가 찼다고 알려 줌<br>🟡 잠깐 막힘 = 1분 한도라 조금 뒤 풀려요<br>⛔ 막힘 = 구글이 이유를 안 알려 줌<br>한 번 성공하면 다시 🟢로 바뀌어요.</div>';
     }
     async function loadUsage(box) {
         var el = $('#usage', box); if (!el) return;
