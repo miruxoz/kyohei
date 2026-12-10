@@ -243,8 +243,37 @@ def used(name, model, prov, ok, why=''):
 
 
 def quota_kind(msg):
+    """429 이유: free = 무료 키로는 못 쓰는 모델(한도 0) · day = 하루 한도 · min = 1분 한도 · busy = 구글 서버가 붐빔(잠깐)"""
     m = msg.lower()
-    return 'day' if 'perday' in m else 'min' if 'perminute' in m else ''
+    if 'quotavalue=0' in m.replace(' ', '') or re.search(r'limit:\s*0\b', m):
+        return 'free'
+    if 'perday' in m:
+        return 'day'
+    if 'perminute' in m:
+        return 'min'
+    if 'try again later' in m or 'resource exhausted' in m or 'high demand' in m or 'overloaded' in m:
+        return 'busy'
+    return ''
+
+
+def skip_free():
+    """오늘(미국 서부 날짜) '무료 불가'로 막힌 키·모델은 처음부터 건너뜀 (괜히 기다리지 않게)"""
+    if SKIP_LOADED:
+        return
+    SKIP_LOADED.append(1)
+    try:
+        u = load(USAGE, {}) or {}
+    except Exception:
+        return
+    if u.get('day') != datetime.now(PACIFIC).strftime('%Y-%m-%d'):
+        return
+    for k, v in (u.get('keys') or {}).items():
+        for m, x in (v.get('models') or {}).items():
+            if ((x or {}).get('stop') or {}).get('why') == 'free':
+                SPENT.add((k, m))
+
+
+SKIP_LOADED = []
 
 
 PACIFIC = ZoneInfo('America/Los_Angeles')     # 무료 한도는 미국 서부 자정에 초기화
@@ -297,6 +326,7 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
     if os.environ.get('AI_MOCK'):       # 테스트용: 실제 호출 없이
         return os.environ['AI_MOCK'], 'mock'
     keys = api_keys()
+    skip_free()
     body = {
         'systemInstruction': {'parts': [{'text': system}]},
         'contents': [{'role': 'user', 'parts': [{'text': prompt}] + [{'inlineData': {'mimeType': m, 'data': d}} for m, d in images or []]}],
@@ -372,6 +402,7 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                         time.sleep(3)
                         continue
                     if e.code in (500, 503):
+                        used(name, model, prov, False, 'busy')     # 구글 서버가 붐빔 → 🟡 잠깐 막힘
                         skip = True
                         break
                     if e.code in (401, 403):
