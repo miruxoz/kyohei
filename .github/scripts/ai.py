@@ -199,7 +199,7 @@ def system_prompt(cfg):
         if v:
             parts.append((names(cfg, title) + '\n' if title else '') + names(cfg, v))
     parts.append(names(cfg, '형식 규칙\n' + SCENES.get(C(cfg, 'scene'), SCENES['mix']) +
-                       '- 행동 묘사(*…*, (웃음) 같은 괄호)는 쓰지 말고, 실제로 하는 말만 써. 행동은 말 속에서 자연스럽게 드러내 (예: 이리 와 / 무거워, 저리 가).\n'
+                       '- 행동 묘사(*…*, (웃음) 같은 괄호, 일본어로 쓴 (〜するフリ) 같은 괄호 지문도)는 쓰지 말고, 실제로 하는 말만 써. 행동은 말 속에서 자연스럽게 드러내 (예: 이리 와 / 무거워, 저리 가).\n'
                        '- 아래 [대화] 안의 [시각] 표시는 참고용이야. 답에는 시각을 붙이지 마.'))
     if OOC:
         parts.append(names(cfg, '{user}의 지시 (OOC · 대화 밖에서 남긴 지시. 여기에 대답하거나 언급하지 말고, 모든 답에 그대로 따를 것. 서로 겹치면 나중 것 우선)\n')
@@ -446,6 +446,15 @@ STAMP_RULE = ('- 아주 가끔(대화 몇 번에 한 번 정도), 기분을 표�
 JA_MARK = re.compile(r'[(（]\s*(スタンプ|スナップ|すたんぷ|ステッカー|stamp|写真|しゃしん|photo)\s*[:：]\s*([^()（）]+?)\s*[)）]', re.I)
 
 
+ACTION_CH = re.compile(r'[ぁ-ゖァ-ヺ一-龯가-힣]')
+
+
+def is_action(t):
+    """말풍선 하나가 통째로 괄호 지문인가 — (スローモーションで倒れ込むフリ) · (웃으며). 카오모지는 글자가 거의 없어서 안 걸림"""
+    m = re.fullmatch(r'[(（]([^()（）]+)[)）]', t.strip())
+    return bool(m) and not special(t.strip()) and len(ACTION_CH.findall(m.group(1))) >= 3
+
+
 def fix_marks(text):
     """일본어로 쓴 스탬프·사진 표시 → 한국어 표시로. (スタンプ:デヘッ) [[해석: (스탬프: 데헷)]] 이면 해석 쪽 한국어 뜻을 씀"""
     out = []
@@ -456,6 +465,8 @@ def fix_marks(text):
             if k:
                 out.append(k.group(0))
                 continue
+        if is_action(TR_MARK.sub('', l)):            # 괄호 지문 줄은 해석째 버림
+            continue
         l = JA_MARK.sub(lambda x: f"({'사진' if x.group(1) in ('写真', 'しゃしん') or x.group(1).lower() == 'photo' else '스탬프'}: {x.group(2)})", l)
         if m and special(TR_MARK.sub('', l).strip()):
             l = TR_MARK.sub('', l)                  # 스탬프 줄에 붙은 해석은 버림
