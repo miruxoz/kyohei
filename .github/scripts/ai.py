@@ -4,7 +4,7 @@
   python ai.py letter [--date D] [--force] --out p.json   # 오늘의 편지 (하루 한 통)
   python ai.py reply  --date D --out p.json        # 편지에 단 내 답장에 답글
   python ai.py memory --out p.json                 # 기억 지금 바로 다시 정리
-  python ai.py nudge  [--force] --out p.json       # 선톡 (예약 실행으로 한 시간에 한 번 깨어나서 보낼지 판단)
+  python ai.py nudge  [--force] --out p.json       # 선톡 (예약 실행으로 한 시간에 한 번 깨어나서 보낼지 판단 · 아침 6~8시엔 아침 인사)
   python ai.py apply  p.json                       # 만든 결과를 최신 data/chat.json 에 덧붙임 (두 번 해도 같음)
   python ai.py usage  u.json                       # 이번에 AI 부른 횟수·한도 막힘을 data/usage.json 에 더함 (USAGE_OUT 에 모인 것)
 
@@ -799,6 +799,24 @@ POKE_MAX = 3           # 하루 답장 재촉 (따로 셈)
 QUIET = (0, 6)         # 0시 ~ 6시는 안 보냄
 WAKE = 8               # '잘게' 하면 다음 날 아침 8시까지 아무것도 안 보냄
 GAP = timedelta(hours=2)
+MORNING = (6, 9)       # 아침 인사: 6시 ~ 8시대 (예약 실행이 늦으면 9시 전까지는 늦게라도)
+MORNING_SURE = (7, 45) # 이 시각이 지나도록 안 보냈으면 무조건 보냄. 그 전엔 뽑기로 (매일 시간이 조금씩 다르게)
+
+
+def morning_due(store, t):
+    """'go' = 아침 인사 보낼 차례 · 'wait' = 아침 인사 전이라 일반 선톡도 쉼 · None = 아침 인사 상관없음. 하루 한 번 · 세이가 먼저 일어나서 말 걸었으면 건너뜀 · '잘게' 막힘·대화 중 규칙은 무시"""
+    if not (MORNING[0] <= t.hour < MORNING[1]):
+        return None
+    day = t.strftime('%Y-%m-%d')
+    today = [r for r in store['chat'] if r.get('at', '')[:10] == day and r['at'][11:13] >= f'{QUIET[1]:02d}']
+    if any(r.get('kind') == 'morning' for r in today):
+        return None
+    if any(r.get('from') == 'me' for r in today):
+        print('아침 인사 안 함 (먼저 일어나서 말 걸었음)')
+        return None
+    if (t.hour, t.minute) >= MORNING_SURE or random.random() < 0.35:
+        return 'go'
+    return 'wait'
 
 
 def sleep_until(at):
@@ -816,40 +834,50 @@ def make_nudge(store, cfg, force=False):
         return None
     if not rows:
         return skip('대화 없음')
-    if not force and QUIET[0] <= t.hour < QUIET[1]:
-        return skip('시간대')
-    last = rows[-1]
-    if last['from'] == 'me':
-        return skip('답장 기다리는 중')
-    if not force:
-        sa = store.get('sleep_at')
-        last_me = max((r['at'] for r in rows if r['from'] == 'me'), default='')
-        woke = last_me > stamp(datetime.fromisoformat(sa) + timedelta(minutes=20)) if sa else True
-        if sa and not woke and t < sleep_until(sa):
-            return skip('쉬는 중')
-        if datetime.fromisoformat(last['at']) > t - GAP:
-            return skip('아직 대화 중')
-    tail = []                                        # 내 마지막 말 뒤로 쿄헤이가 보낸 것들
-    for r in reversed(rows):
-        if r['from'] == 'me':
-            break
-        tail.insert(0, r)
-    if any(r.get('kind') == 'poke' for r in tail):
-        return skip('재촉은 한 번만')
-    asked = any(r.get('kind') == 'nudge' for r in tail) or any(re.search(r'[?？]', r.get('text') or '') for r in tail[-3:])
-    kind = 'poke' if asked else 'nudge'
-    day = t.strftime('%Y-%m-%d')
-    sent = len({r['at'] for r in store['chat'] if r.get('kind') == kind and r['at'][:10] == day})
-    if not force and sent >= (POKE_MAX if kind == 'poke' else NUDGE_MAX):
-        return skip('오늘 횟수 다 씀')
-    if not force:
-        first = kind == 'nudge' and not sent and t.hour < 10       # 아침 첫 선톡은 잘 보내게
-        if random.random() > (0.5 if kind == 'poke' else 0.7 if first else 0.25):
-            return skip('이번엔 넘어감')
+    mo = None if force else morning_due(store, t)
+    if mo == 'wait':
+        return skip('아침 인사 다음 차례에')
+    kind = 'morning' if mo == 'go' else None
+    if kind is None:
+        if not force and QUIET[0] <= t.hour < QUIET[1]:
+            return skip('시간대')
+        last = rows[-1]
+        if last['from'] == 'me':
+            return skip('답장 기다리는 중')
+        if not force:
+            sa = store.get('sleep_at')
+            last_me = max((r['at'] for r in rows if r['from'] == 'me'), default='')
+            woke = last_me > stamp(datetime.fromisoformat(sa) + timedelta(minutes=20)) if sa else True
+            if sa and not woke and t < sleep_until(sa):
+                return skip('쉬는 중')
+            if datetime.fromisoformat(last['at']) > t - GAP:
+                return skip('아직 대화 중')
+        tail = []                                        # 내 마지막 말 뒤로 쿄헤이가 보낸 것들
+        for r in reversed(rows):
+            if r['from'] == 'me':
+                break
+            tail.insert(0, r)
+        if any(r.get('kind') == 'poke' for r in tail):
+            return skip('재촉은 한 번만')
+        asked = any(r.get('kind') in ('nudge', 'morning') for r in tail) or any(re.search(r'[?？]', r.get('text') or '') for r in tail[-3:])
+        kind = 'poke' if asked else 'nudge'
+        day = t.strftime('%Y-%m-%d')
+        sent = len({r['at'] for r in store['chat'] if r.get('kind') == kind and r['at'][:10] == day})
+        if not force and sent >= (POKE_MAX if kind == 'poke' else NUDGE_MAX):
+            return skip('오늘 횟수 다 씀')
+        if not force:
+            first = kind == 'nudge' and not sent and t.hour < 10       # 아침 첫 선톡은 잘 보내게
+            if random.random() > (0.5 if kind == 'poke' else 0.7 if first else 0.25):
+                return skip('이번엔 넘어감')
+    last, day = rows[-1], t.strftime('%Y-%m-%d')      # 아침 인사일 땐 위 판단을 건너뛰니까 여기서 다시
     u = C(cfg, 'user_name')
     stamps = ai_stamps()
     hours = max(1, int((t - datetime.fromisoformat(last['at'])).total_seconds() // 3600))
-    if kind == 'poke':
+    if kind == 'morning':
+        what = ("아침 인사를 네가 먼저 보내. 막 일어났거나 아침 준비·아침 훈련 가는 길처럼 지금 시각에 네가 하고 있을 법한 느낌으로.\n"
+                "- 어젯밤 마지막 대화를 자연스럽게 이어 가도 좋아 (예: 잘 잤어? 꿈에 나 나왔어? 같은 것).\n"
+                "- 오늘 일정이 있으면 살짝 챙겨 줘. 매일 같은 인사 되풀이하지 말고 그날그날 다르게.")
+    elif kind == 'poke':
         what = ("네가 마지막에 보낸 말에 {user}이(가) 아직 답이 없어. 살짝 서운하거나 궁금한 마음으로 답장을 조르는 짧은 메시지를 보내. "
                 "예) 응? 답장 줘 🥺 — 매번 같은 말 말고 지금 상황에 맞게.")
     else:
@@ -888,7 +916,7 @@ def make_nudge(store, cfg, force=False):
         patch['notes_add'] = note_patch(found, at, model)
     if status:
         patch['status'] = {'text': status, 'at': at}
-    print('선톡 만듦 (' + ('재촉' if kind == 'poke' else '선톡') + ')')
+    print('선톡 만듦 (' + {'poke': '재촉', 'morning': '아침 인사'}.get(kind, '선톡') + ')')
     return patch
 
 
