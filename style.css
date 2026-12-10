@@ -905,3 +905,12 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .rq.in b { color: inherit; opacity: .75; }
 .rq.in span { opacity: .62; }
 .rq-sep { display: block; height: 1px; margin: 6px 0 5px; background: currentColor; opacity: .18; }
+
+/* 글 상세: 답글 칸은 맨 아래에 붙음 */
+.fd-rbar { position: absolute; left: 0; right: 0; bottom: var(--clear); z-index: 6; padding: 8px 12px; background: var(--fd-bg); color: var(--fd-text);
+  border-top: 1px solid var(--fd-sep); }
+.fd-rbar.hidden { display: none; }
+#app.typing .fd-rbar { bottom: 0; padding-bottom: calc(8px + var(--safe-b, 0px)); }
+.fd-rbar .fd-to { margin: 0 0 6px 44px; }
+.fd-rbar .fd-mpick { position: absolute; left: 56px; right: 12px; bottom: 100%; top: auto; z-index: 7; margin: 0 0 6px; }
+#tab-feed.fd-post-mode #feed { padding-bottom: calc(var(--clear) + 76px); }

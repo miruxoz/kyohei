@@ -1841,7 +1841,6 @@
     }
     function renderFeed() {
         var box = $('#feed'); if (!box) return;
-        var keep = $('#fd-in', box) ? $('#fd-in', box).value : '';
         var v = S.feedView, posts = feedOf().posts, html = '';
         if (v && v.t === 'post' && !feedPost(v.id)) { S.feedView = v = (S.feedStack.pop() || {}).v || null; }
         feedTop(v);
@@ -1866,18 +1865,29 @@
             thread.forEach(function (x) { ids[x.id] = 1; });
             var tgt = S.feedTo && feedPost(S.feedTo) && ids[S.feedTo] ? feedPost(S.feedTo) : p;
             html = anc.map(function (x) { return feedCard(x, { anc: true }); }).join('') + feedBig(p);
-            if (feedCanReply(p)) html += '<div class="fd-rbox">' + (tgt.id !== p.id ? '<div class="fd-to">@' + esc(accInfo(tgt.acc, tgt).handle) + ' 님에게 보내는 답글 <button type="button" data-fto-x>✕</button></div>' : '') +
-                '<div class="fd-rrow">' + feedAv(accInfo('me'), 'sm') + '<textarea id="fd-in" rows="1" placeholder="답글 게시하기"></textarea><button type="button" class="fd-rsend" id="fd-send">답글</button></div></div>';
-            if (S.feedBusy[root.id]) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> 답글 기다리는 중…</div>';
             html += '<div class="fd-th">' + thread.map(function (x) { return feedCard(x); }).join('') + '</div>';
+            if (S.feedBusy[root.id]) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> 답글 기다리는 중…</div>';
         }
         box.innerHTML = html;
         loadPics(box);
-        var ta = $('#fd-in', box);
-        if (ta) {
-            var sync = function () { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; $('#fd-send', box).classList.toggle('on', !!ta.value.trim()); };
-            ta.value = keep; sync(); ta.addEventListener('input', sync); menPicker(ta);
-        }
+        feedReplyBar(v && v.t === 'post' && feedCanReply(feedPost(v.id)) ? v.id : null);
+    }
+    function feedReplyBar(id) {                // 답글 칸: 화면 맨 아래에 붙어 있음 (X 처럼). 같은 글이면 다시 안 그려서 쓰던 글·커서 그대로
+        var bar = $('#feed-reply'), tab = $('#tab-feed');
+        tab.classList.toggle('fd-post-mode', !!id);
+        if (!id) { bar.classList.add('hidden'); bar.innerHTML = ''; S.feedBarFor = null; return; }
+        bar.classList.remove('hidden');
+        var to = S.feedTo && S.feedTo !== id && feedPost(S.feedTo);
+        var toHTML = to ? '<div class="fd-to">@' + esc(accInfo(to.acc, to).handle) + ' 님에게 보내는 답글 <button type="button" data-fto-x>✕</button></div>' : '';
+        if (S.feedBarFor === id) { var old = $('.fd-to', bar); if (old) old.remove(); if (toHTML) bar.insertAdjacentHTML('afterbegin', toHTML); return; }
+        S.feedBarFor = id;
+        bar.innerHTML = toHTML + '<div class="fd-rrow">' + feedAv(accInfo('me'), 'sm') + '<textarea id="fd-in" rows="1" placeholder="답글 게시하기"></textarea><button type="button" class="fd-rsend" id="fd-send">답글</button></div>';
+        loadPics(bar);
+        var ta = $('#fd-in', bar);
+        var sync = function () { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 132) + 'px'; $('#fd-send', bar).classList.toggle('on', !!ta.value.trim()); };
+        sync(); ta.addEventListener('input', sync); menPicker(ta);
+        ta.addEventListener('focus', function () { $('#app').classList.add('typing'); });
+        ta.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== ta) $('#app').classList.remove('typing'); }, 150); });
     }
     S.profTab = 'posts';
     function folLists(id) {                    // 앱 속 계정끼리 누가 누구를 팔로우하는지 (나머지는 숫자로만)
@@ -2126,9 +2136,12 @@
         var to = S.feedTo && feedPost(S.feedTo) ? S.feedTo : v.id;
         var p = { id: uid('f'), acc: 'me', text: text, at: stamp(), likes: {}, reply_to: to };
         var men = feedMentions(text); if (men.length) p.mentions = men;
-        $('#fd-send').disabled = true;
-        if (await feedSave(function (f) { if (!f.posts.some(function (x) { return x.id === p.id; })) f.posts.push(p); }, '피드 답글')) {
-            S.feedTo = null; if ($('#fd-in')) $('#fd-in').value = ''; renderFeed(); feedAsk(p.id, root.id);
+        var sb = $('#fd-send'); sb.disabled = true;
+        var ok = await feedSave(function (f) { if (!f.posts.some(function (x) { return x.id === p.id; })) f.posts.push(p); }, '피드 답글');
+        sb.disabled = false;
+        if (ok) {
+            S.feedTo = null; var ti = $('#fd-in'); if (ti) { ti.value = ''; ti.dispatchEvent(new Event('input')); ti.blur(); } renderFeed(); feedAsk(p.id, root.id);
+            var fd = $('#feed'); fd.scrollTop = fd.scrollHeight;
         }
     }
     async function feedAsk(id, key) {          // 세이 글·답글·인용 → 쿄헤이(뒷계)·선수들 반응
@@ -3661,6 +3674,10 @@
         longPress($('#feed'), 'article.fp', function (el) { feedMenu(el.dataset.fp); });
         $('#feed-back').onclick = feedBack;
         $('#feed-new').onclick = function () { feedCompose(null); };
+        $('#feed-reply').addEventListener('click', function (e) {
+            if (e.target.closest('#fd-send')) return feedReply();
+            if (e.target.closest('[data-fto-x]')) { S.feedTo = null; renderFeed(); }
+        });
         $('#feed-me').onclick = openDrawer;
         $('#feed-drawer').addEventListener('click', drawerClick);
         swipeDrawer($('#tab-feed'));
