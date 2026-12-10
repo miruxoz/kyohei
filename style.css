@@ -605,7 +605,7 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .evb { display: block; font-style: normal; font-size: 10px; line-height: 15px; padding: 0 3px; border-radius: 3px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: clip; color: #333; }
 .evb.cont { opacity: .75; }
 .evb.more { background: none; color: #888; padding: 0 2px; }
-.w-us.evb { background: #ffd1e1; } .w-ai.evb { background: #cfe8fb; } .w-me.evb { background: #fbeab0; } .w-ann.evb { background: #ffe3ec; color: #d0407a; font-weight: 700; }
+.w-us.evb { background: #faedf3; } .w-ai.evb { background: #edf7fa; } .w-me.evb { background: #f5f0e4; } .w-ann.evb { background: #ffe3ec; color: #d0407a; font-weight: 700; }
 .cal-fab { position: absolute; right: 18px; bottom: calc(var(--safe-b) + 22px); z-index: 4; width: 58px; height: 58px; border-radius: 50%; font-size: 28px; line-height: 1; background: var(--accent); color: var(--accentText); box-shadow: 0 6px 18px rgba(0,0,0,.2); }
 .cal-sheet { position: absolute; left: 8px; right: 8px; bottom: 0; z-index: 3; max-height: 58%; overflow-y: auto; background: #fff; color: #222; border-radius: 22px 22px 0 0; box-shadow: 0 -6px 24px rgba(0,0,0,.15); padding: 0 18px calc(var(--safe-b) + 90px); animation: csUp .22s ease-out; }
 [data-dark="1"] .cal-sheet { background: var(--sheet); color: var(--sheetText); }
@@ -620,7 +620,7 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 .cs-list { display: flex; flex-direction: column; gap: 8px; }
 .cs-ev { display: flex; gap: 12px; text-align: left; width: 100%; padding: 4px 0; color: inherit; }
 .cs-ev > i { flex: none; width: 4px; border-radius: 2px; align-self: stretch; }
-.cs-ev.w-us > i { background: #f28ab3; } .cs-ev.w-ai > i { background: #6db3e8; } .cs-ev.w-me > i { background: #e8c23f; } .cs-ev.w-ann > i { background: #ff7fa6; }
+.cs-ev.w-us > i { background: #e9b3cb; } .cs-ev.w-ai > i { background: #a9d3e2; } .cs-ev.w-me > i { background: #d6c7a4; } .cs-ev.w-ann > i { background: #ff7fa6; }
 .cs-ev b { display: block; font-size: 15px; }
 .cs-ev small { display: block; color: #999; font-size: 12px; margin-top: 2px; }
 .cs-ev p { margin: 4px 0 0; font-size: 13px; white-space: pre-wrap; color: #666; }

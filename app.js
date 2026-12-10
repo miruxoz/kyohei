@@ -255,6 +255,14 @@
             stampURL(p, img.dataset.mime).then(function (u) { if (u) img.src = u; });
         });
     }
+    // 움직이는 스탬프를 누르면 처음부터 다시 (몇 번 돌고 멈추는 GIF·APNG 도) — 같은 그림을 새 주소로 다시 넣어야 처음부터 돎
+    function replayStamp(img) {
+        fetch(img.src).then(function (r) { return r.blob(); }).then(function (b) {
+            var u = URL.createObjectURL(b), old = img.dataset.replay;
+            img.src = u; img.dataset.replay = u;
+            if (old) setTimeout(function () { URL.revokeObjectURL(old); }, 1000);
+        }).catch(function () {});
+    }
     function saveStamps(mutate, msg) {
         return Core.modifyJSON(STAMPS, { packs: [] }, function (d) { d.packs = d.packs || []; mutate(d); }, msg || '스탬프')
             .then(function (d) { S.stamps = Object.assign({ packs: [] }, d); return d; });
@@ -1292,7 +1300,7 @@
         var e = id ? (S.chat.events || []).filter(function (x) { return x.id === id; })[0] : null;
         if (id && !e) return;
         var who = e ? e.who || 'us' : 'us';
-        var seg = [['us', '💗 둘'], ['ai', '🩵 ' + shortAi()], ['me', '💛 ' + userName()]].map(function (x) {
+        var seg = [['us', '💗 둘'], ['ai', '🩵 ' + shortAi()], ['me', '🐈 ' + userName()]].map(function (x) {
             return '<label><input type="radio" name="ev-who" value="' + x[0] + '"' + (who === x[0] ? ' checked' : '') + '><span>' + esc(x[1]) + '</span></label>';
         }).join('');
         var btns = [{ label: '취소', value: null }];
@@ -2630,6 +2638,8 @@
             if (eg && !S.picking) { var ev = (S.chat.events || []).filter(function (x) { return x.id === eg.dataset.evgo; })[0]; openCal(ev ? ev.date : null); return; }
             if (e.target.closest('#more')) { S.shown += 200; renderChat(); return; }
             if (e.target.closest('[data-retry]')) { var row = e.target.closest('[data-row]'); if (row) { S.failed = {}; renderChat(); kick(); } return; }
+            var st = e.target.closest('img.stamp-img[data-stamp]');
+            if (st && st.src && !S.picking) { replayStamp(st); return; }
             var pic = e.target.closest('.pic img'); if (pic && pic.src) { var v = $('#viewer'); $('img', v).src = pic.src; v.classList.remove('hidden'); return; }
             var chip = e.target.closest('.bub.chip');
             if (chip) {                                     // OOC 칩 두 번 누르면 원문 수정
