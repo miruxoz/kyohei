@@ -438,7 +438,27 @@ def row_text(r):
 PHOTO = re.compile(r'\(\s*사진\s*[:：]\s*([^()]+?)\s*\)')
 STAMP = re.compile(r'\(\s*스탬프\s*[:：]\s*([^()]+?)\s*\)')
 STAMP_RULE = ('- 아주 가끔(대화 몇 번에 한 번 정도), 기분을 표현하기 딱 좋을 때만 스탬프를 보낼 수 있어. '
-              '그때는 말풍선 하나를 통째로 (스탬프: 뜻) 형식으로 써. 뜻은 이 중에서만: {list}')
+              '그때는 말풍선 하나를 통째로 (스탬프: 뜻) 형식으로 써. 일본어로 말할 때도 이 표시만은 한국어 그대로 쓰고 [[해석]]은 붙이지 마. 뜻은 이 중에서만: {list}')
+
+
+JA_MARK = re.compile(r'[(（]\s*(スタンプ|スナップ|すたんぷ|ステッカー|stamp|写真|しゃしん|photo)\s*[:：]\s*([^()（）]+?)\s*[)）]', re.I)
+
+
+def fix_marks(text):
+    """일본어로 쓴 스탬프·사진 표시 → 한국어 표시로. (スタンプ:デヘッ) [[해석: (스탬프: 데헷)]] 이면 해석 쪽 한국어 뜻을 씀"""
+    out = []
+    for l in text.split('\n'):
+        m = TR_MARK.search(l)
+        if m and JA_MARK.search(l):
+            k = STAMP.search(m.group(1)) or PHOTO.search(m.group(1))
+            if k:
+                out.append(k.group(0))
+                continue
+        l = JA_MARK.sub(lambda x: f"({'사진' if x.group(1) in ('写真', 'しゃしん') or x.group(1).lower() == 'photo' else '스탬프'}: {x.group(2)})", l)
+        if m and special(TR_MARK.sub('', l).strip()):
+            l = TR_MARK.sub('', l)                  # 스탬프 줄에 붙은 해석은 버림
+        out.append(l)
+    return '\n'.join(out)
 
 
 def special(p):
@@ -718,7 +738,7 @@ def bubbles(cfg, text):
     limit = int(C(cfg, 'max_bubbles'))
     name = re.escape(C(cfg, 'ai_name'))
     trs = []
-    text = PHOTO.sub(lambda m: f'\n(사진: {m.group(1).strip()})\n', clean(take_tr(text, trs)))
+    text = PHOTO.sub(lambda m: f'\n(사진: {m.group(1).strip()})\n', clean(take_tr(fix_marks(text), trs)))
     text = STAMP.sub(lambda m: f'\n(스탬프: {m.group(1).strip()})\n', text)
     parts = []
     for p in re.split(r'\n+', text):
