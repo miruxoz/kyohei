@@ -798,8 +798,8 @@ img[data-stamp]:not([src]) { visibility: hidden; }
 /* 이어진 답글: 위 글들과 세로 줄로 연결 */
 .fp.anc { border-bottom: 0; padding-bottom: 0; }
 .fp.anc .fp-row { position: relative; }
-.fp.anc .fp-row::before { content: ''; position: absolute; left: 20px; top: 46px; bottom: -14px; width: 2px; background: #cfd9de; }
-.fp.anc + .fp.big { padding-top: 6px; }
+.fp.anc .fp-row::before { content: ''; position: absolute; left: 20px; top: 46px; bottom: -8px; width: 2px; background: #cfd9de; }   /* 다음 프사 4px 위에서 끝 */
+.fp.anc + .fp.big { padding-top: 12px; }
 /* 알림 */
 .fn-row { display: flex; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--fd-sep); }
 .fn-row.new { background: color-mix(in srgb, var(--accent) 7%, var(--fd-bg)); }

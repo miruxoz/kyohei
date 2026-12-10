@@ -1412,9 +1412,12 @@ JSON 배열 하나만 써. 다른 말은 쓰지 마. 항목마다 do 는 post ·
  {{"do":"reply","who":"fan","name":"닉네임","to":"new1","text":"…","tr":"…"}},
  {{"do":"quote","who":"ksub","to":"#5","text":"…","tr":"…"}},
  {{"do":"rt","who":"선수id","to":"new1"}},
- {{"do":"like","who":"ksub","to":"#2"}}
+ {{"do":"like","who":"ksub","to":"#2"}},
+ {{"do":"reply","who":"선수id","to":"#4","key":"a","text":"…","tr":"…"}},
+ {{"do":"reply","who":"ksub","to":"a","text":"…","tr":"…"}}
 ]
 - to 는 위 피드의 #번호, 또는 이번에 새로 쓴 post 의 순서(new1, new2 …).
+- 이번에 쓴 답글에 이어서 답글을 달고 싶으면 그 답글에 "key"(짧은 영문 이름)를 붙이고 to 에 그 key 를 써. 이어 달기는 한 번까지만 (답글의 답글까지).
 '''
 
 
@@ -1465,6 +1468,7 @@ def feed_build(store, cfg, text, refs, model, kind):
     ok_who = {'kmain', 'ksub', 'fan'} | cast
     at = stamp()
     add, likes, new = [], [], []
+    keyed, depth = {}, {}                             # 이번에 쓴 답글에 이어 달기: key → 글 · 이번 안에서 몇 단계째인지
 
     def target(to):
         to = str(to or '').strip()
@@ -1473,7 +1477,7 @@ def feed_build(store, cfg, text, refs, model, kind):
         m = re.fullmatch(r'new(\d+)', to)
         if m and 0 < int(m.group(1)) <= len(new):
             return new[int(m.group(1)) - 1]
-        return None
+        return keyed.get(to)
     for x in feed_json(text):
         do, who = str(x.get('do') or ''), str(x.get('who') or '').strip()
         if who not in ok_who or do == 'post' and kind == 'reply':
@@ -1500,6 +1504,9 @@ def feed_build(store, cfg, text, refs, model, kind):
             continue
         if do not in ('post', 'reply', 'quote') or not txt:
             continue
+        lv = depth.get(tgt['id'], 0) + 1 if do == 'reply' else 0
+        if lv > 2:                                    # 이번에 새로 단 답글에 이어 달기는 한 번까지
+            continue
         if do == 'quote' and (who == 'fan' or tgt.get('acc') == 'ksub' and who != 'ksub'):
             continue
         p = {'id': new_id('f'), 'acc': who, 'text': clip(txt, 280), 'at': at, 'likes': {}, 'model': model}
@@ -1519,6 +1526,11 @@ def feed_build(store, cfg, text, refs, model, kind):
         add.append(p)
         if do == 'post':
             new.append(p)
+        if do == 'reply':
+            depth[p['id']] = lv
+            k = str(x.get('key') or '').strip()
+            if k and k not in refs and not re.fullmatch(r'new\d+', k):
+                keyed[k] = p
     if not add and not likes:
         print('피드에 올릴 게 없어요.')
         return None
@@ -1589,6 +1601,7 @@ def make_feed_reply(store, cfg, pid):
         who = 'ksub' if pa in ('kmain', 'ksub', 'me') else pa
         what = (f"- {{user}}이(가) {ref}에 답글을 달았어. 그 답글을 받은 사람({acc_label(cfg, who)}, who: {who})이 {ref}에 답글을 달아. "
                 "그 스레드에 있는 사람이나 다른 선수(등장인물)가 최대 2명까지 더 끼어들어도 돼 (자연스러울 때만, 0명도 괜찮아).\n"
+                f"- 누가 끼어들어 {ref}에 답했으면, 그 끼어든 답글에 {{ai}}(ksub)나 다른 사람이 한 번 더 이어서 답글을 달아도 돼 (key 로 이어 달기 · 자연스러울 때만).\n"
                 + ("" if who == 'ksub' else
                    f"- 만약 {ref} 내용이 {{ai}} 이야기(욕·흉·칭찬·놀리기·이름 부르기·둘 사이 이야기 등)라면 {{ai}}도 ksub 로 {ref}에 꼭 끼어들어 답글을 달아. "
                    "(끼어드는 2명과 별개). 그 반응은 캐릭터 설정대로 자연스럽게.\n") +
