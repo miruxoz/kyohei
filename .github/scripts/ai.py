@@ -17,6 +17,7 @@
 import argparse
 import random
 import base64
+import hashlib
 import json
 import os
 import re
@@ -1125,11 +1126,15 @@ POKE_MAX = 3           # 하루 답장 재촉 (따로 셈)
 QUIET = (0, 6)         # 0시 ~ 6시는 안 보냄
 WAKE = 8               # '잘게' 하면 다음 날 아침 8시까지 아무것도 안 보냄
 GAP = timedelta(hours=1, minutes=30)      # 마지막 대화 뒤로 이만큼 지나야 선톡 고민 시작
-NUDGE_ODDS = [(2.5, 0.3), (3, 0.6), (99, 0.95)]   # 지난 시간(시간 단위)별 보낼 확률: 1.5~2.5시간 30% · ~3시간 60% · 그 뒤 거의 무조건
+NUDGE_AFTER = (90, 150)   # 마지막 말 뒤 1시간 30분 ~ 2시간 30분 사이 어딘가에 보낼 시각을 미리 정해 둠 (분)
 
 
-def nudge_odds(hours):
-    return next(p for h, p in NUDGE_ODDS if hours < h)
+def nudge_due(last):
+    """마지막 말마다 정해지는 선톡 시각. 같은 말이면 늘 같은 시각이라 따로 저장 안 해도 됨.
+    그 시각이 지난 뒤 처음 깨어날 때 보냄 (깃허브가 예약 실행을 건너뛰어도 다음에 바로)"""
+    seed = int(hashlib.sha256(f"{last.get('id')}|{last.get('at')}".encode()).hexdigest(), 16)
+    lo, hi = NUDGE_AFTER
+    return datetime.fromisoformat(last['at']) + timedelta(minutes=lo + seed % (hi - lo + 1))
 MORNING = (6, 9)       # 아침 인사: 6시 ~ 8시대 (예약 실행이 늦으면 9시 전까지는 늦게라도)
 MORNING_SURE = (7, 45) # 이 시각이 지나도록 안 보냈으면 무조건 보냄. 그 전엔 뽑기로 (매일 시간이 조금씩 다르게)
 
@@ -1145,7 +1150,7 @@ def morning_due(store, t):
     if any(r.get('from') == 'me' for r in today):
         print('아침 인사 안 함 (먼저 일어나서 말 걸었음)')
         return None
-    if (t.hour, t.minute) >= MORNING_SURE or random.random() < 0.35:
+    if (t.hour, t.minute) >= MORNING_SURE or random.random() < 0.19:     # 15분마다 깨어나니까 (30분마다 35%와 비슷하게)
         return 'go'
     return 'wait'
 
@@ -1234,11 +1239,8 @@ def make_nudge(store, cfg, force=False):
         sent = len({r['at'] for r in store['chat'] if r.get('kind') == kind and r['at'][:10] == day})
         if not force and sent >= (POKE_MAX if kind == 'poke' else NUDGE_MAX):
             return skip('오늘 횟수 다 씀')
-        if not force:
-            first = kind == 'nudge' and not sent and t.hour < 10       # 아침 첫 선톡은 잘 보내게
-            odds = nudge_odds((t - datetime.fromisoformat(last['at'])).total_seconds() / 3600)
-            if random.random() > max(odds, 0.7 if first else 0):
-                return skip('이번엔 넘어감')
+        if not force and t < nudge_due(last):
+            return skip('보낼 시각 전 · ' + nudge_due(last).strftime('%H:%M') + '에')
     last, day = rows[-1], t.strftime('%Y-%m-%d')      # 아침 인사일 땐 위 판단을 건너뛰니까 여기서 다시
     u = C(cfg, 'user_name')
     stamps = ai_stamps()
