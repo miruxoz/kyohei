@@ -1418,7 +1418,7 @@
             var btn = function (k, label, cls) { return '<button type="button" class="cl-b ' + (cls || '') + '" data-cl="' + k + '"><span class="cl-c">' + CI[k === 'end' ? 'phone' : k] + '</span><small>' + label + '</small></button>'; };
             el.className = 'call' + (incoming ? ' inc' : '');
             el.innerHTML = '<div class="cl-bg">' + bg + '</div>' +
-                '<div class="cl-head"><div class="cl-nm">' + esc(shortAi()) + '</div><div class="cl-st" id="cl-st"></div></div>' +
+                '<div class="cl-head"><div class="cl-nm">' + esc(aiName()) + '</div><div class="cl-st" id="cl-st"></div></div>' +
                 '<div class="cl-mid"></div>' +
                 (incoming
                     ? '<div class="cl-inc"><button type="button" class="cl-b" data-cl="decline"><span class="cl-c red">' + CI.phone + '</span><small>거절</small></button>' +
@@ -1870,7 +1870,7 @@
         $('.title', o).textContent = qnaLabel(x);
         var html = '<section class="qa-card"><small class="qa-n">' + esc(dayLabel(x.day)) + '</small><h3>' + esc(x.q) + '</h3>' + qnaAnswers(x) + '</section>' +
             '<div class="note-cms">' + cms.map(function (c) {
-                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(c.from === 'ai' ? shortAi() : userName()) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div>' +
+                return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"' + (c.id ? ' data-qcmid="' + esc(c.id) + '"' : '') + '><div class="ncm-h"><b>' + esc(c.from === 'ai' ? shortAi() : userName()) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div>' +
                     cmText(c, c.from === 'ai' ? letterHTML(c.text || '') : fmt(c.text || '')) + cmStampHTML(c) + '</div>';
             }).join('') + '</div>';
         if (busy) html += '<div class="wait"><span class="typing-dots"><i></i><i></i><i></i></span> ' + esc(shortAi()) + ' 댓글 쓰는 중…</div>';
@@ -2807,10 +2807,39 @@
         } catch (e) { toast(errText(e)); renderLetter(); return; }
         cmStamp = null; askReply(day);
     }
-    async function editLetter(day) {           // 문단마다 일본어 · 한국어(해석)를 나란히 고치기
-        var lt = S.chat.letters[day]; if (!lt) return;
-        var ps = splitTr(lt.body), dual = ps.some(function (p) { return p.ko != null; });
-        var html = '<div class="f-t">편지 고치기</div>' + (dual ? '<div class="hint">문단마다 위는 일본어(원문), 아래는 한국어(해석)예요.</div>' : '') +
+    // 오늘의 질문 댓글 · 편지 답글: 꾹 눌러서 고치기 · 지우기
+    function cmList(d, kind, day) {
+        if (kind === 'qna') { var e = (d.qna || {})[day]; return e ? (e.comments = e.comments || []) : null; }
+        var lt = (d.letters || {})[day]; return lt ? (lt.replies = lt.replies || []) : null;
+    }
+    function cmRender(kind) { if (kind === 'qna') renderQna(); else renderLetters(); }
+    function cmMenu(kind, day, id) {
+        var list = cmList(S.chat, kind, day), c = list && list.filter(function (x) { return x.id === id; })[0];
+        if (!c) return;
+        var save = function (fn, msg) {
+            Core.modifyJSON(CHAT, EMPTY(), function (d) { var l = cmList(d, kind, day); if (l) fn(l); }, msg)
+                .then(function (d) { adopt(d); cmRender(kind); }).catch(function (e) { toast('저장 못 했어요: ' + errText(e), 3500); });
+        };
+        var what = kind === 'qna' ? '댓글' : '답글';
+        sheet(c.stamp && !c.text ? '스탬프 · ' + (c.stamp.mean || '') : String(c.text || '').replace(/\[\[\s*해석[^\]]*\]\]/g, '').trim(), [
+            c.text ? { label: '✎ 고치기', fn: async function () {
+                var v = c.from === 'ai' ? await trEdit(what + ' 고치기', c.text) : await editBox(what + ' 고치기', c.text);
+                if (v == null) return;
+                v = String(v).trim();
+                if (!v && !c.stamp) { toast('내용이 비었어요'); return; }
+                save(function (l) { l.forEach(function (x) { if (x.id === id) { x.text = v; x.edited = stamp(); } }); }, what + ' 고치기');
+            } } : null,
+            { label: '✕ 삭제', fn: async function () {
+                if (!(await confirmBox('이 ' + what + '을 지울까요?', '삭제'))) return;
+                save(function (l) { var i = l.findIndex(function (x) { return x.id === id; }); if (i >= 0) l.splice(i, 1); }, what + ' 삭제');
+            } }
+        ].filter(Boolean));
+    }
+
+    // 문단마다 일본어 · 한국어(해석)를 나란히 고치는 창 → 고친 글 (취소면 null)
+    async function trEdit(title, body) {
+        var ps = splitTr(body), dual = ps.some(function (p) { return p.ko != null; });
+        var html = '<div class="f-t">' + esc(title) + '</div>' + (dual ? '<div class="hint">문단마다 위는 일본어(원문), 아래는 한국어(해석)예요.</div>' : '') +
             ps.map(function (p, i) {
                 return '<div class="le-p">' + (dual ? '<div class="hint">' + (i + 1) + '번째 문단</div>' : '') +
                     '<textarea class="in sm" data-lja="' + i + '">' + esc(p.ja || '') + '</textarea>' +
@@ -2823,6 +2852,11 @@
                 return !ja ? '' : ja + (ko ? '\n[[해석: ' + ko + ']]' : '');
             }).filter(Boolean).join('\n\n');
         } }]);
+        return v;
+    }
+    async function editLetter(day) {
+        var lt = S.chat.letters[day]; if (!lt) return;
+        var v = await trEdit('편지 고치기', lt.body);
         if (v == null) return;
         if (!v.trim()) { toast('내용이 비었어요'); return; }
         try {
@@ -4129,6 +4163,8 @@
         });
         longPress($('#letters'), '[data-letter]', function (el) { letterMenu(el.dataset.letter); });
         longPress($('#letter-view'), '.paper', function (el) { letterMenu(el.dataset.paper); });
+        longPress($('#letter-view'), '.thread .bub[data-id]', function (el) { if (S.letterOpen) cmMenu('letter', S.letterOpen, el.dataset.id.replace(/_st$/, '')); });
+        longPress($('#overlay'), '.ncm[data-qcmid]', function (el) { if (S.qnaOn && S.qnaOpen) cmMenu('qna', S.qnaOpen, el.dataset.qcmid); });
         $('#letter-view').addEventListener('click', function (e) {
             if (e.target.closest('#btn-reply')) sendReply(S.letterOpen);
             if (e.target.closest('#btn-reask')) askReply(S.letterOpen);
