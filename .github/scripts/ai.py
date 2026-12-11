@@ -632,10 +632,29 @@ def cm_focus(cfg, cms):
     return names(cfg, out)
 
 
+CM_STYLE = ('- 댓글은 편지가 아니야. 문단을 나누지 말고 빈 줄 없이 한 덩어리로 써.\n'
+            '- 위 댓글들에서 네가 이미 쓴 흐름·끝맺음·말버릇을 되풀이하지 마 (예: 매번 놀리고 나서 「~하니까 귀여워 💙」로 끝내기). 매번 다르게, 지금 댓글에 딱 맞게.\n'
+            '- 이모지·카오모지는 안 붙여도 돼. 붙이더라도 댓글 하나에 하나까지.\n')
+CM_TR = ('- 일본어로 쓸 때는 댓글 전체 맨 끝에 [[해석: 댓글 전체의 한국어 해석]]을 한 번만 붙여. '
+         '해석에도 원문의 이모지와 카오모지를 그대로 붙이고, 위의 한국어 말투 규칙을 지켜.')
+
+
+def cm_stamped(cms):
+    """바로 앞 내 댓글(쿄헤이 쪽)에 스탬프를 붙였나 → 이번엔 스탬프 안 씀"""
+    last = next((c for c in reversed(cms or []) if c.get('from') == 'ai'), None)
+    return bool(last and last.get('stamp'))
+
+
+def cm_stamps(cms):
+    return [] if cm_stamped(cms) else ai_stamps()
+
+
 def cm_stamp_rule(cfg, stamps, cms=None):
+    if cm_stamped(cms):
+        return names(cfg, CM_STYLE) + '- 바로 앞 네 댓글에 스탬프를 붙였으니 이번엔 스탬프 쓰지 마.\n' + fix_josa(names(cfg, CM_STAMP_GOT)) + '\n' + cm_focus(cfg, cms or [])
     means = list(dict.fromkeys(str(it.get('mean') or '').strip() for it in stamps if str(it.get('mean') or '').strip()))[:80]
     got = fix_josa(names(cfg, CM_STAMP_GOT))
-    return (names(cfg, CM_STAMP_RULE.replace('{list}', ', '.join(means))) + '\n' if means else '') + got + '\n' + cm_focus(cfg, cms or [])
+    return names(cfg, CM_STYLE) + (names(cfg, CM_STAMP_RULE.replace('{list}', ', '.join(means))) + '\n' if means else '') + got + '\n' + cm_focus(cfg, cms or [])
 
 
 def take_stamp(text, stamps):
@@ -1273,10 +1292,10 @@ def make_reply(store, cfg, day):
         print('이 편지에는 답글을 더 달지 않아요.')
         return None
     thread = '\n'.join(cm_line(cfg, r) for r in reps)
-    stamps = ai_stamps()
+    stamps = cm_stamps(reps)
     prompt = (fix_josa(f"{date_label(day)}에 네가 쓴 편지와, {C(cfg, 'user_name')}이(가) 거기에 단 답장이야. 마지막 답장에 답글을 써.\n\n") +
               f"# 네 편지\n{lt['body']}\n\n# 답장\n{thread}\n\n"
-              f"# 쓰는 법\n{names(cfg, P(cfg, 'reply', '짧은 추신. 2~5문장.'))}\n{names(cfg, LETTER_TR)}\n- 본문만.\n" + cm_stamp_rule(cfg, stamps, reps))
+              f"# 쓰는 법\n{names(cfg, P(cfg, 'reply', '짧은 추신. 2~5문장.'))}\n{names(cfg, CM_TR)}\n- 본문만.\n" + cm_stamp_rule(cfg, stamps, reps))
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'letter'))
     text, st = take_stamp(re.sub(r'\*[^*\n]+\*', '', text).strip(), stamps)
@@ -1304,7 +1323,7 @@ def make_note(store, cfg, nid):
         return None
     owner = '네가 혼자 쓴 메모 (원래 ' + u + '에게 보여 주려던 게 아님)' if note.get('from') == 'ai' else fix_josa(f'{u}이(가) 쓴 노트')
     thread = '\n'.join(cm_line(cfg, c) for c in cms) or '(아직 없음)'
-    stamps = ai_stamps()
+    stamps = cm_stamps(cms)
     t = now()
     prompt = (f"지금은 {date_label(t.strftime('%Y-%m-%d'))} {t.strftime('%H:%M')}.\n\n"
               f"# 기억\n{memory(store)}\n\n"
@@ -1359,8 +1378,8 @@ def make_qna(store, cfg, day):
         print('이 질문에는 댓글을 더 달지 않아요.')
         return None
     thread = '\n'.join(cm_line(cfg, c) for c in cms)
-    stamps = ai_stamps()
-    rule = rule.replace('스탬프·사진', '사진') + '\n' + cm_stamp_rule(cfg, stamps, cms)
+    stamps = cm_stamps(cms)
+    rule = rule.replace(names(cfg, LETTER_TR), names(cfg, CM_TR)).replace('스탬프·사진', '사진') + '\n' + cm_stamp_rule(cfg, stamps, cms)
     prompt = (head + f"# 오늘의 질문\n{e['q']}\n\n# 네 답\n{e['ai'].get('text') or ''}\n\n"
               f"# {u}의 답\n{(e.get('me') or {}).get('text') or ''}\n\n# 댓글\n{thread}\n\n"
               f"# 이번에 쓸 것\n{fix_josa(u + '이(가) 단 마지막 댓글')}에 답댓. 평소 채팅하듯 1~3문장.\n" + rule)
@@ -1397,8 +1416,8 @@ def make_diary(store, cfg, day):
             print('이 일기에는 댓글을 더 달지 않아요.')
             return None
         thread = '\n'.join(cm_line(cfg, c) for c in cms)
-        stamps = ai_stamps()
-        rule = rule.replace('스탬프·사진', '사진') + cm_stamp_rule(cfg, stamps, cms)
+        stamps = cm_stamps(cms)
+        rule = rule.replace(names(cfg, LETTER_TR), names(cfg, CM_TR)).replace('스탬프·사진', '사진') + '\n' + cm_stamp_rule(cfg, stamps, cms)
         prompt = (fix_josa(f"{date_label(day)}에 네가 혼자 쓴 일기를 {u}이(가) 몰래 보고 댓글을 달았어.\n\n") +
                   f"# 네 일기\n{e.get('body') or ''}\n\n# 댓글\n{thread}\n\n"
                   f"# 이번에 쓸 것\n{fix_josa(u + '이(가) 단 마지막 댓글')}에 답댓. 일기를 들킨 네 성격대로 (당황, 뻔뻔, 쑥스러움). 평소 채팅하듯 1~3문장.\n" + rule)

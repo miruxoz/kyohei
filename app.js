@@ -2589,6 +2589,12 @@
                 feedSave(function (f) { var pr = f.profiles[p.acc] = Object.assign({}, f.profiles[p.acc]); if (pinned) delete pr.pin; else pr.pin = id; }, '피드 고정');
             } });
         }
+        if (p.acc === 'me' && !p.rt) items.push({ label: '✎ 고치기', fn: async function () {     // 내 글 · 내 답글
+            var v = await editBox('글 고치기', p.text || ''); if (v == null) return;
+            v = v.trim(); if (!v && !p.img) { toast('내용이 비었어요'); return; }
+            var men = feedMentions(v);
+            feedSave(function (f) { var x = f.posts.filter(function (y) { return y.id === id; })[0]; if (!x) return; x.text = v; if (men.length) x.mentions = men; else delete x.mentions; x.edited = stamp(); }, '피드 글 고치기');
+        } });
         if (p.acc !== 'me') items.push({ label: '✎ 고치기', fn: async function () {
             var v = await modal('<div class="f-t">글 고치기</div><div class="hint">일본어</div><textarea class="in sm" id="fe-t">' + esc(p.text || '') + '</textarea>' +
                 '<div class="hint" style="margin-top:8px">한국어</div><textarea class="in sm" id="fe-k">' + esc(p.tr || '') + '</textarea>',
