@@ -2133,9 +2133,11 @@
         return Math.round((n || 0) * Math.min(1, 0.12 + 0.88 * (1 - Math.exp(-h / 5))));
     }
     function feedNum(n) { return n >= 10000 ? (Math.round(n / 1000) / 10) + '만' : n >= 1000 ? n.toLocaleString('ko-KR') : String(n || ''); }
+    // 답글 맨 앞의 @아이디는 숨김 (실제 트위터처럼). 글 중간의 @아이디는 그대로
+    function noLeadMen(p, x) { var y = p.reply_to ? String(x || '').replace(/^(?:\s*@[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*[\s,，、:]*)+/, '') : x; return y && y.trim() ? y : x; }
     function feedText(p) {
         var t = p.text || '';
-        var f = function (x) { return menHTML(fmt(x)); };
+        var f = function (x) { return menHTML(fmt(noLeadMen(p, x))); };
         if (!p.tr || p.acc === 'me') return '<div class="fp-t">' + f(t) + '</div>';
         var ko = fixKao(t, p.tr);
         return S.feedLang === 'ko' ? '<div class="fp-t">' + f(ko) + '</div>' : '<div class="fp-t">' + f(t) + '</div><div class="fp-ko">' + f(ko) + '</div>';
@@ -2214,12 +2216,10 @@
     function feedCard(p, opt) {
         opt = opt || {};
         var a = accInfo(p.acc, p), q = p.quote ? feedPost(p.quote) : null, c = feedCounts(p);
-        var to = p.reply_to && !opt.anc ? feedPost(p.reply_to) : null;      // 답글엔 늘 '@누구 님에게 보내는 답글'
         var top = opt.rtBy ? '<div class="fp-rt">' + ico('rt') + esc(opt.rtBy) + ' 님이 재게시함</div>' : opt.pinned ? '<div class="fp-rt">📌 메인에 올림</div>' : '';
         return '<article class="fp' + (opt.big ? ' big' : '') + (opt.anc ? ' anc' : '') + '" data-fp="' + esc(p.id) + '">' + top +
             '<div class="fp-row">' + feedAv(a) + '<div class="fp-main"><div class="fp-h"><b>' + esc(a.name) + '</b>' + (a.lock ? '<span class="fp-lock">' + ico('lock') + '</span>' : '') +
             '<span class="fp-hd">@' + esc(a.handle) + ' · ' + esc(feedAgo(p.at)) + '</span></div>' +
-            (to ? '<div class="fp-to">@' + esc(accInfo(to.acc, to).handle) + ' 님에게 보내는 답글</div>' : '') +
             (p.text ? feedText(p) : '') +
             (p.photo ? '<span class="pcard' + (/풍경|노을|하늘|바다|창밖|거리|야경|경기장|체육관/.test(p.photo) ? ' land' : '') + '"><span class="cam">📷</span><span class="cap">' + fmt(p.photo) + '</span></span>' : '') +
             (p.img ? '<span class="pic loading fp-pic"><img alt="사진" data-src="' + esc(p.img) + '"></span>' : '') +
