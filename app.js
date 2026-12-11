@@ -157,6 +157,8 @@
             var inner = (S.notesOn && (S.noteOpen || S.diaryOpen)) || (S.qnaOn && S.qnaOpen);
             return { el: o, btn: $('[data-close]', o), final: !inner };
         }
+        var ph = $('#phone');
+        if (ph && S.phoneOn && !S.callOpen) return { el: ph, btn: $('[data-ph="back"]', ph) };
         var m = $('#cmenu');
         if (!m.classList.contains('hidden')) return { el: m, btn: $('[data-cm="back"]', m), final: true };
         if (S.tab === 'letter' && !$('#letter-back').classList.contains('hidden')) return { el: $('#tab-letter'), btn: $('#letter-back') };
@@ -1378,7 +1380,7 @@
         var el = $('#call'); if (el) { el.classList.add('hidden'); el.dataset.sig = ''; }
         document.documentElement.classList.remove('in-call');
         clearInterval(S.callTick); clearTimeout(S.callT); clearTimeout(S.callRevealT);
-        S.callOpen = null; S.callBye = 0; renderChat();
+        S.callOpen = null; S.callBye = 0; renderChat(); renderPhone();
     }
     function callTick() {
         var c = callById(S.callOpen);
@@ -1411,13 +1413,14 @@
             : st === 'missed' ? (c.by === 'me' ? '응답 없음' : '부재중 전화')
             : st === 'declined' ? '통화 거절됨' : '통화 종료';
         // 틀(배경 · 버튼 · 입력 칸)은 모양이 바뀔 때만 새로 → 글 쓰는 중에 키보드가 내려가지 않게
-        var sig = (incoming ? 'inc' : talking ? 'on' : 'off') + ':' + (S.conf.ai_photo || '');
+        var p = S.conf.call_photo || S.conf.ai_photo, sharp = !!S.conf.call_photo && !c.start;
+        var sig = (incoming ? 'inc' : talking ? 'on' : 'off') + ':' + p;
         if (el.dataset.sig !== sig) {
             el.dataset.sig = sig;
-            var p = S.conf.ai_photo, bg = p ? (picURL[p] ? '<img alt="" src="' + picURL[p] + '">' : '<img alt="" data-src="' + esc(p) + '">') : '';
+            var oldBg = el.querySelector('.cl-bg[data-p="' + CSS.escape(p || '') + '"]');      // 같은 사진이면 그대로 두고 흐려지기만
+            var bg = p ? (picURL[p] ? '<img alt="" src="' + picURL[p] + '">' : '<img alt="" data-src="' + esc(p) + '">') : '';
             var btn = function (k, label, cls) { return '<button type="button" class="cl-b ' + (cls || '') + '" data-cl="' + k + '"><span class="cl-c">' + CI[k === 'end' ? 'phone' : k] + '</span><small>' + label + '</small></button>'; };
-            el.className = 'call' + (incoming ? ' inc' : '');
-            el.innerHTML = '<div class="cl-bg">' + bg + '</div>' +
+            el.innerHTML = '<div class="cl-bg" data-p="' + esc(p || '') + '">' + bg + '</div>' +
                 '<div class="cl-head"><div class="cl-nm">' + esc(aiName()) + '</div><div class="cl-st" id="cl-st"></div></div>' +
                 '<div class="cl-mid"></div>' +
                 (incoming
@@ -1426,8 +1429,10 @@
                     : (talking ? '<div class="cl-say"><textarea id="cl-in" rows="1" placeholder="말하기…" enterkeyhint="send"></textarea><button type="button" id="cl-send" class="off" data-cl="say" aria-label="말하기">' + CI.send + '</button></div>' : '') +
                       '<div class="cl-grid">' + btn('speaker', '스피커') + btn('video', '영상통화', 'dim') + btn('mute', '소리 끔') +
                       btn('add', '통화 추가', 'dim') + btn('end', '종료', 'end') + btn('keypad', '키패드') + '</div>');
+            if (oldBg) el.replaceChild(oldBg, el.querySelector('.cl-bg'));
             loadPics(el);
         }
+        el.className = 'call' + (incoming ? ' inc' : '') + (sharp ? ' sharp' : '');
         $('#cl-st').textContent = status;
         $$('[data-cl="speaker"]', el).forEach(function (b) { b.classList.toggle('on', callKo()); });
         $$('[data-cl="mute"]', el).forEach(function (b) { b.classList.toggle('on', !!S.callMute); });
@@ -1518,7 +1523,7 @@
             '<small>' + esc(dayLabel(c.at)) + ' ' + esc(timeLabel(c.start || c.at)) + (dur ? ' · ' + dur : '') + '</small></span></div>' +
             '<div class="ctx-l">' + (c.lines || []).map(function (l) {
                 return '<div class="cl-l ' + (l.from === 'ai' ? 'ai' : 'me') + '">' + esc(callLineText(l)) + '</div>';
-            }).join('') + '</div>' +
+            }).join('') + ((c.lines || []).length ? '' : '<div class="ctx-none">나눈 말이 없어요</div>') + '</div>' +
             '<div class="ctx-b"><button type="button" data-ctx="x">닫기</button><button type="button" class="call-again" data-ctx="call">' + CI.phone + ' 다시 걸기</button></div></div>';
         sh.classList.remove('hidden');
         sh.onclick = function (e) {
@@ -1530,6 +1535,7 @@
     }
     // 쿄헤이가 건 전화가 울리고 있으면 바로 받는 화면
     function callCheck() {
+        renderPhone();
         if (S.callOpen) { renderCall(); return; }
         var c = callsOf().filter(function (x) { return x.by === 'ai' && callState(x) === 'ring' && !S.callSkip[x.id]; }).pop();
         if (!c) return;
@@ -1542,6 +1548,93 @@
         if (c && (st === 'ring' || st === 'on')) return openCall(id);
         if (c && (c.lines || []).length) return callLog(c);
         if (await confirmBox(shortAi() + '에게 전화할까요?', '📞 걸기')) startCall();
+    }
+
+    // 📞 버튼 → 아이폰 전화 앱처럼 (즐겨찾기 · 최근 통화)
+    var PI = {
+        star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.8l2.75 5.6 6.15.9-4.45 4.35 1.05 6.15L12 16.9l-5.5 2.9 1.05-6.15L3.1 9.3l6.15-.9z"/></svg>',
+        clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2" fill="currentColor"/><path fill="none" stroke="var(--ph-bg)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 6.8V12l3.4 2.2"/></svg>',
+        info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="7.6" r="1.2" fill="currentColor"/><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M12 11v6"/></svg>',
+        out: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M7 17L17 7M9 7h8v8"/></svg>',
+        inc: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M17 7L7 17M7 9v8h8"/></svg>'
+    };
+    function phoneWhen(at) {
+        var day = at.slice(0, 10), now = new Date(), today = ymd(now);
+        if (day === today) return timeLabel(at);
+        if (day === ymd(new Date(now.getTime() - 864e5))) return '어제';
+        var d = new Date(day + 'T12:00:00'), diff = (new Date(today + 'T12:00:00') - d) / 864e5;
+        if (diff < 7) return WEEK[d.getDay()] + '요일';
+        return d.getFullYear() + '. ' + (d.getMonth() + 1) + '. ' + d.getDate() + '.';
+    }
+    function phoneMissed(c) { return c.by === 'ai' && !c.start && callState(c) !== 'ring'; }      // 받지 못했거나 거절한 전화
+    function openPhone() {
+        var el = $('#phone');
+        if (!el) {
+            el = document.createElement('div'); el.id = 'phone'; el.className = 'phone'; document.body.appendChild(el);
+            el.addEventListener('click', phoneClick);
+        }
+        S.phoneOn = true; S.phoneEdit = false;
+        S.phoneTab = S.phoneTab || 'fav'; S.phoneMiss = S.phoneMiss || false;
+        el.classList.remove('hidden'); document.documentElement.classList.add('in-phone'); play(el, 'pop-in');
+        renderPhone();
+    }
+    function closePhone() {
+        var el = $('#phone'); if (el) el.classList.add('hidden');
+        S.phoneOn = false; document.documentElement.classList.remove('in-phone');
+    }
+    function renderPhone() {
+        var el = $('#phone'); if (!el || !S.phoneOn) return;
+        var tab = S.phoneTab, body;
+        if (tab === 'fav') {
+            body = '<div class="ph-list"><button type="button" class="ph-row" data-ph="call">' + avatarHTML('ph-av') +
+                '<span class="ph-t"><b>' + esc(aiName()) + '</b><small>휴대전화</small></span></button></div>';
+        } else {
+            var list = callsOf().slice().reverse().filter(function (c) { return !S.phoneMiss || phoneMissed(c); });
+            body = list.length ? '<div class="ph-list' + (S.phoneEdit ? ' edit' : '') + '">' + list.map(function (c) {
+                var st = callState(c), live = st === 'ring' || st === 'on';
+                return '<div class="ph-row' + (phoneMissed(c) ? ' miss' : '') + '" data-ph="row" data-id="' + esc(c.id) + '">' +
+                    (S.phoneEdit ? '<button type="button" class="ph-del" data-ph="del" aria-label="삭제"></button>' : '') + avatarHTML('ph-av') +
+                    '<span class="ph-t"><b>' + esc(aiName()) + '</b><small><i>' + (c.by === 'me' ? PI.out : PI.inc) + '</i>' + (live ? (st === 'on' ? '통화 중' : '울리는 중') : '휴대전화') + '</small></span>' +
+                    '<span class="ph-w">' + esc(phoneWhen(c.at)) + '</span>' +
+                    (S.phoneEdit ? '' : '<button type="button" class="ph-i" data-ph="info" aria-label="통화 정보">' + PI.info + '</button>') + '</div>';
+            }).join('') + '</div>' : '<div class="ph-none">' + (S.phoneMiss ? '부재중 전화 없음' : '최근 통화 없음') + '</div>';
+        }
+        el.innerHTML = '<div class="ph-top"><button type="button" class="ph-back" data-ph="back" aria-label="뒤로">' + ico('back') + '</button>' +
+            (tab === 'rec' ? '<div class="ph-seg"><button type="button" data-ph="all" class="' + (S.phoneMiss ? '' : 'on') + '">모두</button><button type="button" data-ph="miss" class="' + (S.phoneMiss ? 'on' : '') + '">부재중 전화</button></div>' +
+                '<button type="button" class="ph-ed" data-ph="edit">' + (S.phoneEdit ? '완료' : '편집') + '</button>' : '<span></span><span></span>') + '</div>' +
+            '<h1 class="ph-h">' + (tab === 'fav' ? '즐겨찾기' : '최근 통화') + '</h1>' +
+            '<div class="ph-body">' + body + '</div>' +
+            '<nav class="ph-tabs"><button type="button" data-ph="fav" class="' + (tab === 'fav' ? 'on' : '') + '">' + PI.star + '<small>즐겨찾기</small></button>' +
+            '<button type="button" data-ph="rec" class="' + (tab === 'rec' ? 'on' : '') + '">' + PI.clock + '<small>최근 통화</small></button></nav>';
+        loadPics(el);
+    }
+    function phoneClick(e) {
+        var b = e.target.closest('[data-ph]'); if (!b) return;
+        var k = b.dataset.ph, row = b.closest('[data-id]'), c = row && callById(row.dataset.id);
+        if (k === 'back') return closePhone();
+        if (k === 'fav' || k === 'rec') { S.phoneTab = k; S.phoneEdit = false; return renderPhone(); }
+        if (k === 'all' || k === 'miss') { S.phoneMiss = k === 'miss'; return renderPhone(); }
+        if (k === 'edit') { S.phoneEdit = !S.phoneEdit; return renderPhone(); }
+        if (k === 'call') return startCall();
+        if (k === 'info') { e.stopPropagation(); if (c) callLog(c); return; }
+        if (k === 'del') { e.stopPropagation(); if (c) phoneDel(c); return; }
+        if (k === 'row') {
+            if (S.phoneEdit || !c) return;
+            var st = callState(c);
+            if (st === 'ring' || st === 'on') return openCall(c.id);
+            startCall();
+        }
+    }
+    // 최근 통화에서 지우면 채팅 속 통화 말풍선도 같이
+    function phoneDel(c) {
+        var id = c.id, rid = function (x) { return !(x.kind === 'call' && x.call === id); };
+        S.chat.calls = callsOf().filter(function (x) { return x.id !== id; });
+        S.chat.chat = S.chat.chat.filter(rid);
+        renderPhone(); renderChatSoon();
+        Core.modifyJSON(CHAT, EMPTY(), function (d) {
+            d.calls = (d.calls || []).filter(function (x) { return x.id !== id; });
+            d.chat = (d.chat || []).filter(rid);
+        }, '통화 기록 삭제').then(function (d) { adopt(d); renderPhone(); renderChatSoon(); }).catch(function (e) { toast(errText(e)); reloadChat(true); });
     }
 
 
@@ -3042,6 +3135,12 @@
         box.innerHTML = '<div class="profile-card">' + avatarHTML('big') + '<div class="btns" style="justify-content:center">' +
             '<button type="button" class="btn small" id="btn-av">프사 바꾸기</button>' + (S.draft.ai_photo ? '<button type="button" class="btn small" id="btn-av-del">프사 지우기</button>' : '') +
             '<input type="file" id="file-av" accept="image/*" hidden></div></div>' +
+            '<div class="box"><span class="box-t">통화 배경 사진</span><div class="cbg-row"><span class="cbg-pv">' +
+            (S.draft.call_photo ? '<img alt="" ' + (picURL[S.draft.call_photo] ? 'src="' + picURL[S.draft.call_photo] + '"' : 'data-src="' + esc(S.draft.call_photo) + '"') + '>' : '<small>없음</small>') + '</span>' +
+            '<div class="cbg-t"><div class="hint">전화가 오거나 걸 때 화면 가득 선명하게 떠요. 통화가 이어지면 흐려져요.' + (S.draft.call_photo ? '' : ' 안 올리면 프사를 흐리게 깔아요.') + '</div><div class="btns">' +
+            '<button type="button" class="btn small" id="btn-cbg">' + (S.draft.call_photo ? '사진 바꾸기' : '사진 올리기') + '</button>' +
+            (S.draft.call_photo ? '<button type="button" class="btn small" id="btn-cbg-del">지우기</button>' : '') +
+            '<input type="file" id="file-cbg" accept="image/*" hidden></div></div></div></div>' +
             '<div class="box"><span class="box-t">프로필</span>' +
             field('ai_name', '이름 (화면·대화에 쓰는 이름)', { ph: '쿄헤이' }) +
             field('ai_full', '전체 이름 (프로필에 작게)', { ph: '사쿠라바 쿄헤이 · 桜庭 恭平' }) +
@@ -3058,6 +3157,14 @@
             catch (err) { toast(errText(err)); }
         };
         var del = $('#btn-av-del'); if (del) del.onclick = function () { S.draft.ai_photo = ''; renderSettings(); updateSavebar(); };
+        $('#btn-cbg').onclick = function () { $('#file-cbg').click(); };
+        $('#file-cbg').onchange = async function (e) {
+            var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+            toast('올리는 중…', 6000);
+            try { var r = await Core.uploadImage(f, 'profile'); picURL[r.path] = r.url; S.draft.call_photo = r.path; renderSettings(); updateSavebar(); toast('아래 저장을 눌러 주세요'); }
+            catch (err) { toast(errText(err)); }
+        };
+        var cdel = $('#btn-cbg-del'); if (cdel) cdel.onclick = function () { S.draft.call_photo = ''; renderSettings(); updateSavebar(); };
     }
 
     function pagePrompt(box) {
@@ -4122,7 +4229,7 @@
         $('#reply-bar').addEventListener('click', function (e) { if (e.target.closest('.rb-x')) clearReply(); else if (S.replyTo) jumpTo(S.replyTo); });
         $('#viewer').onclick = function () { this.classList.add('hidden'); };
         $('#btn-search').onclick = openSearch;
-        $('#btn-call').onclick = function () { callRowTap(null); };
+        $('#btn-call').onclick = openPhone;
         $('#btn-menu').onclick = openChatMenu;
         $('#cmenu').onclick = function (e) {
             var b = e.target.closest('[data-cm]'); if (!b) return;

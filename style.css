@@ -1012,3 +1012,68 @@ html.in-call, html.in-call body { overflow: hidden; }
 @keyframes cl-dot { 0%, 60%, 100% { opacity: .2; } 30% { opacity: 1; } }
 .cl-l[data-lid] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: default; }
 html.in-call .modal, html.in-call .toast, html.in-call #toast { z-index: 90; }
+
+/* ============================== 전화 앱 (즐겨찾기 · 최근 통화) */
+.phone { --ph-bg: #fff; --ph-text: #000; --ph-sub: #8a8a8e; --ph-sep: rgba(60,60,67,.18); --ph-fill: #ededf0; --ph-red: #ff3b30; --ph-blue: #007aff;
+  position: fixed; inset: 0; z-index: 70; background: var(--ph-bg); color: var(--ph-text); display: flex; flex-direction: column;
+  padding-top: calc(var(--safe-t, env(safe-area-inset-top)) + 6px);
+  font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif; }
+[data-dark="1"] .phone { --ph-bg: #000; --ph-text: #fff; --ph-sub: #98989f; --ph-sep: rgba(84,84,88,.6); --ph-fill: #1c1c1e; --ph-red: #ff453a; --ph-blue: #0a84ff; }
+.phone.hidden { display: none; }
+.ph-top { display: grid; grid-template-columns: 64px 1fr 64px; align-items: center; height: 44px; padding: 0 8px; }
+.ph-back { width: 40px; height: 40px; border-radius: 50%; background: var(--ph-fill); color: var(--ph-text); display: flex; align-items: center; justify-content: center; }
+.ph-back .i { width: 22px; height: 22px; }
+.ph-ed { justify-self: end; color: var(--ph-blue); font-size: 17px; padding: 8px 6px; }
+.ph-seg { justify-self: center; display: flex; background: var(--ph-fill); border-radius: 20px; padding: 3px; }
+.ph-seg button { padding: 6px 14px; border-radius: 17px; font-size: 14px; font-weight: 500; color: var(--ph-text); }
+.ph-seg button.on { background: var(--ph-bg); box-shadow: 0 1px 4px rgba(0,0,0,.15); font-weight: 600; }
+[data-dark="1"] .ph-seg button.on { background: #636366; }
+.ph-h { font-size: 34px; font-weight: 700; letter-spacing: -.4px; margin: 4px 16px 6px; }
+.ph-body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: calc(var(--safe-b, env(safe-area-inset-bottom)) + 96px); overscroll-behavior: contain; }
+.ph-list { padding-left: 16px; }
+.ph-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; color: inherit; min-height: 64px; padding: 8px 12px 8px 0; position: relative; }
+.ph-row + .ph-row::before { content: ''; position: absolute; top: 0; left: 52px; right: 0; border-top: .5px solid var(--ph-sep); }
+.ph-row:active { background: var(--ph-fill); }
+.ph-row .av.ph-av { width: 40px; height: 40px; font-size: 16px; flex: none; }
+.ph-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ph-t b { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-t small { font-size: 14px; color: var(--ph-sub); display: flex; align-items: center; gap: 3px; }
+.ph-t small i { display: inline-flex; }
+.ph-t small svg { width: 13px; height: 13px; }
+.ph-row.miss .ph-t b { color: var(--ph-red); }
+.ph-w { font-size: 15px; color: var(--ph-sub); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ph-i { width: 28px; height: 28px; color: var(--ph-blue); flex: none; display: flex; align-items: center; justify-content: center; }
+.ph-i svg { width: 24px; height: 24px; }
+.ph-del { width: 22px; height: 22px; border-radius: 50%; background: var(--ph-red); flex: none; position: relative; }
+.ph-del::after { content: ''; position: absolute; left: 6px; right: 6px; top: 10px; height: 2px; border-radius: 1px; background: #fff; }
+.ph-list.edit .ph-row + .ph-row::before { left: 86px; }
+.ph-none { text-align: center; color: var(--ph-sub); font-size: 17px; padding-top: 30vh; }
+.ph-tabs { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--safe-b, env(safe-area-inset-bottom)) + 14px); display: flex; gap: 4px; padding: 5px;
+  border-radius: 34px; background: rgba(250,250,252,.82); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: 0 6px 24px rgba(0,0,0,.12), inset 0 0 0 .5px rgba(0,0,0,.06); }
+[data-dark="1"] .ph-tabs { background: rgba(44,44,46,.82); box-shadow: 0 6px 24px rgba(0,0,0,.5), inset 0 0 0 .5px rgba(255,255,255,.12); }
+.ph-tabs button { width: 96px; padding: 6px 0 5px; border-radius: 28px; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--ph-text); }
+.ph-tabs button svg { width: 24px; height: 24px; }
+.ph-tabs button small { font-size: 11px; font-weight: 500; }
+.ph-tabs button.on { color: var(--ph-blue); background: var(--ph-fill); }
+html.in-phone .sheet, html.in-phone .modal, html.in-phone .toast, html.in-phone #toast { z-index: 75; }
+html.in-call .sheet { z-index: 30; }
+.ctx-none { text-align: center; color: rgba(255,255,255,.55); font-size: 14px; padding: 10px 0; }
+
+/* 통화 배경: 전화 올 때 · 걸 때는 선명하게, 이어지면 흐려지기 */
+.cl-bg img { inset: 0; width: 100%; height: 100%; transform: scale(1.25); transition: filter .7s ease, transform .7s ease; }
+.cl-bg::after { transition: opacity .7s ease; }
+.cl-bg { z-index: 0; }
+.cl-bg::before { content: ''; position: absolute; inset: 0; z-index: 1; opacity: 0; transition: opacity .7s ease;
+  background: linear-gradient(180deg, rgba(0,0,0,.5), rgba(0,0,0,0) 32%, rgba(0,0,0,0) 55%, rgba(0,0,0,.6)); }
+.call.sharp .cl-bg img { filter: none; transform: none; }
+.call.sharp .cl-bg::after { opacity: 0; }
+.call.sharp .cl-bg::before { opacity: 1; }
+.call.sharp .cl-nm { text-shadow: 0 1px 12px rgba(0,0,0,.35); }
+
+/* 설정: 통화 배경 사진 */
+.cbg-row { display: flex; gap: 14px; align-items: center; }
+.cbg-pv { width: 62px; height: 110px; border-radius: 10px; overflow: hidden; flex: none; background: var(--fill); display: flex; align-items: center; justify-content: center; color: var(--sub); }
+.cbg-pv img { width: 100%; height: 100%; object-fit: cover; }
+.cbg-t { flex: 1; min-width: 0; }
+.cbg-t .btns { margin-top: 8px; }
