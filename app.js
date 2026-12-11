@@ -3196,24 +3196,24 @@
         var today = u && u.day === pacific().day, keys = today ? Object.keys(u.keys || {}) : [];
         var order = function (k) { return (/^VERTEX/.test(k) ? 0 : 10) + (+(/_(\d)$/.exec(k) || [0, 1])[1]); };
         keys.sort(function (a, b) { return order(a) - order(b); });
-        var total = 0;
+        var total = 0, totalNo = 0;
         var rows = keys.map(function (k) {
-            var ms = u.keys[k].models || {}, names = Object.keys(ms), n = 0, worst = '';
+            var ms = u.keys[k].models || {}, names = Object.keys(ms), n = 0, no = 0, worst = '';
             var lines = names.map(function (m) {
                 var x = ms[m] || {}, st = x.stop, tag;
-                n += x.n || 0;
+                n += x.n || 0; no += x.no || 0;
                 var soft = st && (st.why === 'min' || st.why === 'busy');
                 if (!st) tag = '<span class="us-ok">🟢 사용 중</span>';
                 else if (soft) tag = '<span class="us-min">🟡 ' + (st.why === 'busy' ? '붐빔' : '잠깐 막힘') + ' ' + esc(timeLabel(st.at)) + '</span>';
                 else tag = '<span class="us-stop">' + (st.why === 'day' ? '🔴 오늘 끝' : st.why === 'free' ? '💳 무료 불가' : '⛔ 막힘') + ' ' + esc(timeLabel(st.at)) + '</span>';
                 if (st && (!soft || !worst)) worst = soft ? 'min' : 'stop';
-                return '<div class="us-m"><span class="us-name">' + esc(m) + '</span><b>' + (x.n || 0) + '번</b>' + tag + '</div>';
+                return '<div class="us-m"><span class="us-name">' + esc(m) + '</span><b>' + (x.n || 0) + '번' + (x.no ? '<small class="us-no">거절 ' + x.no + '</small>' : '') + '</b>' + tag + '</div>';
             }).join('');
-            total += n;
-            return '<div class="us-key' + (worst ? ' ' + worst : '') + '"><div class="us-kh"><b>' + esc(keyLabel(k)) + '</b><small>' + n + '번</small></div>' + lines + '</div>';
+            total += n; totalNo += no;
+            return '<div class="us-key' + (worst ? ' ' + worst : '') + '"><div class="us-kh"><b>' + esc(keyLabel(k)) + '</b><small>' + n + '번' + (no ? ' · 거절 ' + no : '') + '</small></div>' + lines + '</div>';
         }).join('');
-        return '<div class="us-sum"><b>' + (total ? '오늘 ' + total + '번 불렀어요' : '오늘은 아직 안 불렀어요') + '</b><small>다음 초기화 ' + esc(resetLabel()) + '</small></div>' + rows +
-            '<div class="hint">우리 앱이 직접 센 숫자라 구글 쪽 숫자와 조금 다를 수 있어요.<br>🔴 오늘 끝 = 구글이 하루 한도가 찼다고 알려 줌<br>🟡 잠깐 막힘 = 1분 한도라 조금 뒤 풀려요<br>🟡 붐빔 = 구글 서버에 사람이 많아서 잠깐 거절 (몇 분 뒤 다시)<br>💳 무료 불가 = 무료 키로는 못 쓰는 모델 (오늘은 건너뛰어요)<br>⛔ 막힘 = 구글이 이유를 안 알려 줌<br>한 번 성공하면 다시 🟢로 바뀌어요.</div>';
+        return '<div class="us-sum"><b>' + (total ? '오늘 ' + total + '번 불렀어요' : '오늘은 아직 안 불렀어요') + (totalNo ? '<small class="us-no">거절 ' + totalNo + '번</small>' : '') + '</b><small>다음 초기화 ' + esc(resetLabel()) + '</small></div>' + rows +
+            '<div class="hint">우리 앱이 직접 센 숫자라 구글 쪽 숫자와 조금 다를 수 있어요.<br>거절 = 구글이 받아 주지 않은 횟수 (붐빔도 하루 한도에 같이 들어가요. 붐빈 키는 30분 동안 뒤로 미뤄요)<br>🔴 오늘 끝 = 구글이 하루 한도가 찼다고 알려 줌<br>🟡 잠깐 막힘 = 1분 한도라 조금 뒤 풀려요<br>🟡 붐빔 = 구글 서버에 사람이 많아서 잠깐 거절 (몇 분 뒤 다시)<br>💳 무료 불가 = 무료 키로는 못 쓰는 모델 (오늘은 건너뛰어요)<br>⛔ 막힘 = 구글이 이유를 안 알려 줌<br>한 번 성공하면 다시 🟢로 바뀌어요.</div>';
     }
     async function loadUsage(box) {
         var el = $('#usage', box); if (!el) return;

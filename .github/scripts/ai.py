@@ -269,11 +269,31 @@ def skip_free():
         return
     for k, v in (u.get('keys') or {}).items():
         for m, x in (v.get('models') or {}).items():
-            if ((x or {}).get('stop') or {}).get('why') == 'free':
+            st = (x or {}).get('stop') or {}
+            if st.get('why') == 'free':
                 SPENT.add((k, m))
+            if st.get('why') == 'busy':
+                try:
+                    BUSY[(k, m)] = datetime.fromisoformat(st['at']).timestamp()
+                except Exception:
+                    pass
+            if (x or {}).get('ok_at'):
+                OK_AT[(k, m)] = x['ok_at']
 
 
 SKIP_LOADED = []
+BUSY_REST = 30 * 60     # 붐빔을 받은 키는 30분 동안 뒤로 미룸 (거절도 하루 한도를 깎으니까)
+BUSY, OK_AT = {}, {}    # (키 이름, 모델) → 마지막 붐빔 시각(초) / 마지막 성공 시각
+
+
+def key_order(keys, model):
+    """이 모델에 쓸 키 순서: 서비스(Vertex · AI Studio) 순서는 그대로, 그 안에서 최근 붐빈 키는 뒤로, 마지막으로 성공한 키부터"""
+    prov_rank = {}
+    for _, _, p in keys:
+        prov_rank.setdefault(p, len(prov_rank))
+    out = sorted(keys, key=lambda x: OK_AT.get((x[0], model), ''), reverse=True)
+    rest = lambda x: 1 if time.time() - BUSY.get((x[0], model), 0) < BUSY_REST else 0
+    return sorted(out, key=lambda x: (prov_rank[x[2]], rest(x)))
 
 
 PACIFIC = ZoneInfo('America/Los_Angeles')     # 무료 한도는 미국 서부 자정에 초기화
@@ -296,8 +316,10 @@ def add_usage(u, events):
         if e.get('ok'):
             m['n'] += 1
             m['stop'] = None
+            m['ok_at'] = max(m.get('ok_at') or '', e['at'])
         else:
             m['stop'] = {'at': e['at'], 'why': e.get('why') or ''}
+            m['no'] = m.get('no', 0) + 1           # 구글이 거절한 횟수 (붐빔도 하루 한도에 들어가는 듯)
         u['at'] = max(u.get('at') or '', e['at'])
     return u
 
@@ -348,11 +370,13 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
             level = 'low'
         if model not in NO_THINK:
             body['generationConfig']['thinkingConfig'] = {'thinkingLevel': level}
-        for name, key, prov in keys:
+        order = [x for x in key_order(keys, model) if (x[0], model) not in SPENT]
+        for ki, (name, key, prov) in enumerate(order):
             if skip:
                 break
             if (name, model) in SPENT:
                 continue
+            last = ki == len(order) - 1
             for attempt in range(3):
                 left = deadline - time.time()
                 if left < 15:
@@ -371,6 +395,7 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                     cand = (data.get('candidates') or [{}])[0]
                     text = ''.join(p.get('text', '') for p in (cand.get('content') or {}).get('parts') or [] if not p.get('thought')).strip()
                     used(name, model, prov, True)       # 빈 응답도 한도는 쓰니까 셈
+                    OK_AT[(name, model)] = stamp()
                     if text:
                         print(f'[모델] {model} · {name}')
                         return text, model
@@ -398,12 +423,14 @@ def gemini(model_list, system, prompt, max_tokens=4096, temperature=0.95, think_
                         used(name, model, prov, False, quota_kind(msg))
                         SPENT.add((name, model))
                         break
-                    if e.code in (500, 503) and attempt == 0:
-                        time.sleep(3)
-                        continue
                     if e.code in (500, 503):
-                        used(name, model, prov, False, 'busy')     # 구글 서버가 붐빔 → 🟡 잠깐 막힘
-                        skip = True
+                        used(name, model, prov, False, 'busy')     # 구글 서버가 붐빔 → 🟡 (거절도 한도를 깎으니 같은 키로 또 두드리지 않음)
+                        BUSY[(name, model)] = time.time()
+                        if last and attempt == 0:                   # 남은 키가 없을 때만 같은 키로 한 번 더
+                            time.sleep(3)
+                            continue
+                        if last:
+                            skip = True
                         break
                     if e.code in (401, 403):
                         SPENT.add((name, model))
