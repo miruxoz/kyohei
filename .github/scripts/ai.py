@@ -916,13 +916,20 @@ def tr_rule(cfg):
     return names(cfg, JA_RULES.get(C(cfg, 'ja'), JA_RULES['all']))
 
 
-def take_tr(text, trs):
-    """일본어 말풍선의 해석을 떼어 trs 에 모으고, 그 자리에 ⁅번호⁆ 표시만 남김"""
+def take_tr(text, trs, ja_all=False):
+    """일본어 말풍선의 해석을 떼어 trs 에 모으고, 그 자리에 ⁅번호⁆ 표시만 남김.
+    ja_all: 전부 일본어로 쓰는 설정이면, 해석 표시 없이 바로 다음 줄에 한국어만 따로 쓴 것도 그 줄의 해석으로"""
     lines = text.split('\n')
     out = []
     for l in lines:
         tr = None
         m = TR_MARK.search(l)
+        if ja_all and not m and HANGUL.search(l) and not KANA.search(KAOMOJI.sub('', l)) and not special(l.strip()) and not JA_MARK.search(l):
+            prev = next((i for i in range(len(out) - 1, -1, -1) if out[i].strip()), None)
+            if prev is not None and KANA.search(out[prev]) and not TR_TOKEN.search(out[prev]) and not special(REPLY_MARK.sub('', out[prev]).strip()):
+                trs.append(l.strip())
+                out[prev] += f' ⁅{len(trs) - 1}⁆'
+                continue
         if m:
             tr, l = m.group(1), TR_MARK.sub('', l)
         elif KANA.search(l):                       # 옛 방식: 会いたい。(보고 싶어.)
@@ -963,7 +970,7 @@ def bubbles(cfg, text):
     limit = int(C(cfg, 'max_bubbles'))
     name = re.escape(C(cfg, 'ai_name'))
     trs = []
-    text = PHOTO.sub(lambda m: f'\n(사진: {m.group(1).strip()})\n', clean(take_tr(fix_marks(text), trs)))
+    text = PHOTO.sub(lambda m: f'\n(사진: {m.group(1).strip()})\n', clean(take_tr(fix_marks(text), trs, C(cfg, 'ja') == 'all')))
     text = STAMP.sub(lambda m: f'\n(스탬프: {m.group(1).strip()})\n', text)
     parts, mark = [], ''
     for p in re.split(r'\n+', text):

@@ -1220,9 +1220,9 @@
             { label: '↩ 답장', fn: function () { setReply(r.id); } },
             { label: r.fav ? '♡ 하트 빼기' : '♥ 하트', fn: function () { patchRow(r.id, function (x) { if (x.fav) delete x.fav; else x.fav = true; }, '하트'); } },
             r.stamp ? null : { label: '✎ 수정', fn: async function () {
-                if (r.from === 'ai' && r.tr) {              // 일본어 말풍선: 원문 · 해석을 한 번에
+                if (r.from === 'ai' && (r.tr || /[\u3040-\u30ff]/.test(r.text || ''))) {   // 일본어 말풍선: 원문 · 해석을 한 번에 (해석이 빠진 것도)
                     var v = await modal('<div class="f-t">말풍선 고치기</div><div class="hint">일본어 (원문)</div><textarea class="in sm" id="eb-ja">' + esc(r.text || '') + '</textarea>' +
-                        '<div class="hint" style="margin-top:8px">한국어 (해석)</div><textarea class="in sm" id="eb-ko">' + esc(trOf(r)) + '</textarea>',
+                        '<div class="hint" style="margin-top:8px">한국어 (해석)</div><textarea class="in sm" id="eb-ko">' + esc(r.tr ? trOf(r) : '') + '</textarea>',
                         [{ label: '취소', value: null }, { label: '저장', cls: 'main', value: function (m) { return { ja: $('#eb-ja', m).value.trim(), ko: $('#eb-ko', m).value.trim() }; } }]);
                     if (!v || !v.ja) return;
                     patchRow(r.id, function (x) { x.text = v.ja; if (v.ko) x.tr = v.ko; else delete x.tr; }, '수정');
