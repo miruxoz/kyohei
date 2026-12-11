@@ -113,7 +113,7 @@ jobs:
 
       # '잘게' 한 답장이면 쿄헤이 일기를 따로 한 번 더 실행 (답장은 기다리지 않고 바로 보이게 · 하루 한 번은 ai.py 가 지킴)
       - name: 일기 예약
-        if: success() && env.MODE == 'chat'
+        if: success() && (env.MODE == 'chat' || env.MODE == 'call')
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

@@ -23,7 +23,7 @@
         tab: 'chat', shown: 200, running: false, again: false, timer: null, saving: [], failed: {}, letterBusy: {},
         lang: localStorage.getItem('sub_lang') === 'ja' ? 'ja' : 'ko',
         letterOpen: null, setPage: null, loaded: false, stamps: { packs: [] }, hide: {}, revealT: null, lastType: 0, picking: false, sel: {},
-        callOpen: null, callSeen: {}, callSkip: {}, callOld: {}
+        callOpen: null, callSeen: {}, callSkip: {}, callOld: {}, callAfter: {}
     };
 
     // ---------------------------------------------------------------- 작은 도구
@@ -1359,7 +1359,8 @@
         var id = S.callOpen, c = callById(id); if (!c) return closeCall();
         var st = callState(c);
         if (st === 'ring') callSave(id, function (x) { if (x.state === 'ring') x.state = x.by === 'ai' ? 'declined' : 'end'; }, '전화 끊기');
-        else if (st === 'on') callSave(id, function (x) { if (x.state === 'on') { x.state = 'end'; x.end = stamp(); x.end_by = 'me'; } }, '통화 끝');
+        else if (st === 'on') callSave(id, function (x) { if (x.state === 'on') { x.state = 'end'; x.end = stamp(); x.end_by = 'me'; } }, '통화 끝')
+            .then(function () { callAfter(id); }, function () {});
         S.callBye = Date.now(); renderCall();
         setTimeout(closeCall, 1100);
     }
@@ -1384,7 +1385,8 @@
         if (!c) return;
         var st = callState(c);
         if (!S.callBye && (st === 'missed' || st === 'declined' || st === 'end') && !S.callDone) {    // 상대가 끊었거나 안 받음
-            S.callDone = true; renderCall(); setTimeout(closeCall, st === 'end' && c.start ? 1600 : 2200); return;
+            S.callDone = true;
+            if (st === 'end' && c.start) callAfter(c.id); renderCall(); setTimeout(closeCall, st === 'end' && c.start ? 1600 : 2200); return;
         }
         var t = $('#cl-st'); if (t && st === 'on' && c.start && !S.callBye) t.textContent = mmss(Date.now() - Date.parse(c.start));
     }
@@ -1492,6 +1494,23 @@
             if (e.target.id === 'cl-in' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); callSay(); }
         });
     }
+    // 통화 끊고 나면 쿄헤이가 바로 톡 (ai.py call → 끝난 통화면 '통화 뒤 톡'). 채팅엔 「입력 중…」
+    async function callAfter(id) {
+        if (S.callAfter[id]) return; S.callAfter[id] = 1;
+        var c = callById(id);
+        if (!c || !c.start || c.after || Date.parse(c.end || stamp()) - Date.parse(c.start) < 30000) return;
+        while (S.running) await new Promise(function (r) { setTimeout(r, 2000); });
+        var stopped = startWait(true);
+        try {
+            await Promise.all(S.saving.map(function (j) { return j.catch(function () {}); }));
+            var old = S.chat.updated_at;
+            var res = await Promise.race([Core.runAI('call', { date: id }), stopped]);
+            if (res !== 'stopped' && res !== 'failure') adoptNew(await Core.reloadUntilChanged(CHAT, EMPTY(), old, res === 'success' ? 6 : 1));
+        } catch (e) {}
+        endWait();
+        if (S.again) { S.again = false; kick(); }
+    }
+
     // 끝난 통화 내용 다시 보기 (자막 모양 그대로 · 가/あ 설정 따라감)
     function callLog(c) {
         var sh = $('#sheet'), dur = callDur(c);

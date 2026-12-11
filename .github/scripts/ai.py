@@ -1928,12 +1928,71 @@ CALL_HOW = ('# 통화하는 법\n'
             '- {user}이(가) 끊자고 하거나 인사를 마쳐서 통화가 정말 끝날 때, 또는 네가 어쩔 수 없이 끊어야 할 때만 맨 마지막 줄에 [[끊기]]를 붙여. 아쉬우면 조금 붙잡아도 돼.\n')
 
 
+AFTER_MIN = 30          # 이만큼(초) 넘게 통화했으면 끊은 뒤 쿄헤이가 톡을 보냄
+
+
+def make_after(store, cfg, c):
+    """통화 끊고 나서 바로 보내는 톡 (매번 · 짧은 통화엔 안 보냄)"""
+    if c.get('after'):
+        print('통화 뒤 톡은 이미 보냈어요.')
+        return None
+    try:
+        sec = (datetime.fromisoformat(c['end']) - datetime.fromisoformat(c['start'])).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        sec = 0
+    if sec < AFTER_MIN or not any(x['from'] == 'me' for x in c.get('lines') or []):
+        print('통화 뒤 톡 안 보냄 (너무 짧은 통화)')
+        return {'call_after': {'id': c['id'], 'at': stamp()}}
+    t = now()
+    day = t.strftime('%Y-%m-%d')
+    today = len({r['at'] for r in store['chat'] if r['from'] == 'ai' and r['at'][:10] == day})
+    if today >= int(C(cfg, 'max_chat_replies_per_day')):
+        print('오늘 답장 한도를 넘었어요.')
+        return None
+    stamps = ai_stamps()
+    u = C(cfg, 'user_name')
+    who_end = '네가' if c.get('end_by') == 'ai' else f'{u}이(가)'
+    prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. 방금 {u}와(과) 전화 통화를 했고, {who_end} 끊었어. "
+                       f"통화가 끝나자마자 네가 메신저로 {u}에게 짧은 메시지를 보내.\n\n") +
+              f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
+              f"# 일정 (오늘부터 2주)\n{events_ctx(store, cfg)}\n\n"
+              f"# 대화 (마지막이 방금 끝난 통화)\n{history(store, cfg)}\n\n"
+              "# 이번에 보낼 것\n"
+              "- 통화 끊고 바로 보내는 톡: 통화의 여운, 못다 한 말, 통화에서 나온 얘기에 이어지는 한마디 (예: 목소리 들으니까 더 보고 싶어졌잖아 / 조심히 들어가 / 잘 자).\n"
+              "- 통화에서 이미 한 말을 그대로 되풀이하지 마. 말풍선 1~2개로 짧게.\n\n"
+              f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
+              f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 2줄.\n"
+              f"{tr_rule(cfg)}\n"
+              f"{kao_rule(store)}"
+              f"{names(cfg, STATUS_RULE.replace('{status}', cur_status(store, cfg)))}\n"
+              f"{names(cfg, SLEEP_RULE)}\n"
+              f"{stamp_rule(cfg, stamps)}")
+    text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
+                         think_level=think(cfg, 'chat'), wait=30)
+    text, status, sleep = take_tags(text)
+    text, _ = take_call(text)
+    at = stamp()
+    rows = make_rows(cfg, text, at, model, stamps, {'kind': 'aftercall'})[:2]
+    patch = {'chat': rows, 'call_after': {'id': c['id'], 'at': at}}
+    if status:
+        patch['status'] = {'text': status, 'at': at}
+    if sleep:
+        patch['sleep'] = at
+    mem = make_memory(store, cfg, extra_chat=rows)
+    if mem:
+        patch['memory'] = mem
+    print('통화 뒤 톡 만듦')
+    return patch
+
+
 def make_call(store, cfg, cid):
     c = CALLS.get(cid)
     if not c:
         print('통화를 못 찾았어요.')
         return None
     st = call_state(c)
+    if st == 'end' and c.get('start') and c.get('end'):
+        return make_after(store, cfg, c)
     if st not in ('ring', 'on') or (st == 'ring' and c.get('by') != 'me'):
         print(f'통화가 이미 끝났어요 ({st}).')
         return None
@@ -2128,6 +2187,11 @@ def apply(store, patch):
                 c['state'], c['start'] = 'on', cp.get('start') or stamp()
             if cp.get('end'):
                 c['state'], c['end'], c['end_by'] = 'end', cp['end'], 'ai'
+    ca = patch.get('call_after')
+    if ca:
+        c = next((x for x in calls if x.get('id') == ca['id']), None)
+        if c is not None:
+            c.setdefault('after', ca['at'])
     store['calls'] = calls[-30:]
     if patch.get('memory'):
         old = store.get('memory') or {}
