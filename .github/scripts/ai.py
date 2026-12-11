@@ -1966,7 +1966,7 @@ def make_call(store, cfg, cid):
               f"{tr_rule(cfg)}\n"
               f"{ja_rule}")
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
-                         think_level=think(cfg, 'chat'), wait=45)
+                         think_level=think(cfg, 'chat'), wait=15)   # 통화: 15초 안에 답 없으면 바로 다음 키·모델로
     hang = bool(HANG_MARK.search(text))
     me_tr = {}
     for n, tr in ME_TR.findall(text):
