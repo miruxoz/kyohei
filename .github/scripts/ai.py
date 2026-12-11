@@ -1851,6 +1851,7 @@ def make_memory(store, cfg, extra_chat=(), letter=None, force=False):
 #   채팅에는 { kind: 'call', call: id } 줄이 하나 남음 (통화 기록)
 CALL_MARK = re.compile(r'\s*\[\[\s*전화\s*\]\]\s*')
 HANG_MARK = re.compile(r'\s*\[\[\s*끊기\s*\]\]\s*')
+ME_TR = re.compile(r'\s*\[\[\s*번역\s*[:：]\s*#?(\d+)\s*[|｜]\s*([^\]]+?)\s*\]\]\s*')
 CALL_RULE = ('- 아주 가끔, 대화 흐름상 정말 목소리가 듣고 싶을 때나 {user}이(가) 전화하자고 할 때만, 답 맨 마지막 줄에 [[전화]]를 붙이면 '
              '네가 {user}에게 전화를 걸게 돼 (화면에 안 보임). 그때는 「지금 전화할게」처럼 말해 두면 자연스러워. 남발하지 마.')
 CALL_RING = timedelta(minutes=2)       # 이만큼 안 받으면 부재중
@@ -1953,17 +1954,25 @@ def make_call(store, cfg, cid):
     else:
         what = f'{u}이(가) 방금 한 말에 이어서 대답해.'
     talk = '\n'.join(f"{who(cfg, x)}: {x.get('text') or ''}" + (f" [[해석: {x['tr']}]]" if x.get('tr') else '') for x in lines[-40:])
+    ja_me = [x for x in new if KANA.search(x.get('text') or '') and not x.get('tr')]      # 세이가 일본어로 한 말 → 해석도 같이
+    ja_rule = (fix_josa(f"- {u}이(가) 일본어로 한 말이 있어. 답 맨 마지막에 한 줄씩 [[번역: 번호 | 자연스러운 한국어 해석]]을 붙여 (화면엔 안 보여):\n") +
+               ''.join(f"  {i + 1}) {x['text']}\n" for i, x in enumerate(ja_me))) if ja_me else ''
     prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. 너와 {u}은(는) 지금 전화 통화 중이야. {what}\n\n") +
               f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
               f"# 일정 (오늘부터 2주)\n{events_ctx(store, cfg)}\n\n"
               f"# 통화 전 메신저 대화 (마지막이 가장 최근)\n{history(store, cfg, n=20)}\n\n"
               f"# 지금 통화 (마지막이 방금 한 말)\n{talk or '(아직 아무 말도 안 함)'}\n\n"
               f"{names(cfg, CALL_HOW)}"
-              f"{tr_rule(cfg)}\n")
+              f"{tr_rule(cfg)}\n"
+              f"{ja_rule}")
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
                          think_level=think(cfg, 'chat'), wait=45)
     hang = bool(HANG_MARK.search(text))
-    text, _, _ = take_tags(HANG_MARK.sub('\n', text))
+    me_tr = {}
+    for n, tr in ME_TR.findall(text):
+        if 0 < int(n) <= len(ja_me):
+            me_tr[ja_me[int(n) - 1]['id']] = tr.strip()
+    text, _, _ = take_tags(ME_TR.sub('\n', HANG_MARK.sub('\n', text)))
     at = stamp()
     out = []
     for b, tr in bubbles(cfg, text):
@@ -1981,6 +1990,8 @@ def make_call(store, cfg, cid):
         cp['start'] = at
     if hang:
         cp['end'] = at
+    if me_tr:
+        cp['me_tr'] = me_tr
     print('통화 답 만듦' + (' · 끊음' if hang else ''))
     return {'call': cp}
 
@@ -2107,6 +2118,9 @@ def apply(store, patch):
         c = next((x for x in calls if x.get('id') == cp['id']), None)
         if c is not None and c.get('state') in ('ring', 'on'):          # 세이가 이미 끊었으면 버림
             have = {x.get('id') for x in c.setdefault('lines', [])}
+            for x in c['lines']:
+                if x.get('id') in (cp.get('me_tr') or {}) and not x.get('tr'):
+                    x['tr'] = cp['me_tr'][x['id']]
             c['lines'] += [x for x in cp.get('lines') or [] if x['id'] not in have]
             if cp.get('upto') and cp['upto'] > (c.get('upto') or ''):
                 c['upto'] = cp['upto']

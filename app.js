@@ -1315,6 +1315,7 @@
         var id = S.callOpen; if (!id) return;
         if (S.callBusy) { S.callAgain = true; return; }
         clearTimeout(S.callT); S.callT = null;
+        var ta0 = $('#cl-in'); if (ta0 && ta0.value.trim() && Date.now() - (S.callTyped || 0) < CALL_IDLE) return callSoon(1500);
         S.callBusy = true; S.callErr = false; renderCall();
         try {
             await Promise.all(S.saving.map(function (j) { return j.catch(function () {}); }));
@@ -1328,9 +1329,18 @@
             }
         } catch (e) { S.callErr = true; }
         S.callBusy = false; renderCall();
-        if (S.callAgain && S.callOpen === id) { S.callAgain = false; callKick(); }
+        if (S.callAgain && S.callOpen === id) { S.callAgain = false; callSoon(); }
     }
-    function callSoon() { clearTimeout(S.callT); S.callT = setTimeout(function () { var ta = $('#cl-in'); if (ta && ta.value.trim()) return callSoon(); callKick(); }, 3500); }
+    // 쿄헤이 차례는 마지막으로 말한 뒤 8초 기다렸다가. 입력 칸에 쓰는 중이면 손을 20초 멈출 때까지 더 기다림
+    var CALL_WAIT = 8000, CALL_IDLE = 20000;
+    function callSoon(ms) {
+        clearTimeout(S.callT);
+        S.callT = setTimeout(function () {
+            var ta = $('#cl-in');
+            if (ta && ta.value.trim() && Date.now() - (S.callTyped || 0) < CALL_IDLE) return callSoon(1500);
+            callKick();
+        }, ms || CALL_WAIT);
+    }
 
     function callSay() {
         var ta = $('#cl-in'), text = ta && ta.value.trim(), id = S.callOpen, c = callById(id);
@@ -1386,7 +1396,8 @@
         if (!next || S.callRevealT) return;
         S.callRevealT = setTimeout(function () { S.callRevealT = null; S.callSeen[next.id] = 1; renderCall(); }, Math.min(2600, 500 + String(next.tr || next.text || '').length * 45));
     }
-    function callLineText(l) { return l.from === 'ai' && l.tr && S.lang === 'ko' ? trOf(l) : l.text || ''; }
+    function callKo() { return S.callKo != null ? S.callKo : S.lang === 'ko'; }
+    function callLineText(l) { return l.tr && callKo() ? (l.from === 'ai' ? trOf(l) : l.tr) : l.text || ''; }
 
     function renderCall() {
         var el = $('#call'); if (!el || !S.callOpen) return;
@@ -1416,21 +1427,47 @@
             loadPics(el);
         }
         $('#cl-st').textContent = status;
-        $$('[data-cl="speaker"]', el).forEach(function (b) { b.classList.toggle('on', !!S.callSpk); });
+        $$('[data-cl="speaker"]', el).forEach(function (b) { b.classList.toggle('on', callKo()); });
         $$('[data-cl="mute"]', el).forEach(function (b) { b.classList.toggle('on', !!S.callMute); });
         var shown = (c.lines || []).filter(function (l) { return S.callSeen[l.id]; });
         var waiting = talking && (S.callBusy || shown.length < (c.lines || []).length);
         var mid = el.querySelector('.cl-mid'), sub = mid.querySelector('.cl-sub');
         var keep = !sub || sub.scrollHeight - sub.scrollTop - sub.clientHeight < 40;
         mid.innerHTML = shown.length || waiting || S.callErr ? '<div class="cl-sub">' + shown.map(function (l) {
-            return '<div class="cl-l ' + (l.from === 'ai' ? 'ai' : 'me') + (S.callOld[l.id] ? '' : ' new') + '">' + esc(callLineText(l)) + '</div>';
-        }).join('') + (waiting ? '<div class="cl-l ai wait"><span class="typing-dots"><i></i><i></i><i></i></span></div>' : '') +
+            return '<div class="cl-l ' + (l.from === 'ai' ? 'ai' : 'me') + (S.callOld[l.id] ? '' : ' new') + '" data-lid="' + esc(l.id) + '">' + esc(callLineText(l)) + '</div>';
+        }).join('') + (waiting ? '<div class="cl-l ai cl-prep">준비 중<b>.</b><b>.</b><b>.</b></div>' : '') +
             (S.callErr && !S.callBusy ? '<button type="button" class="cl-err" data-cl="retry">📶 신호가 약해서 못 들었어요 · 다시 듣기</button>' : '') + '</div>' : '';
         shown.forEach(function (l) { S.callOld[l.id] = 1; });
         var nsub = mid.querySelector('.cl-sub'); if (nsub && keep) nsub.scrollTop = nsub.scrollHeight;
         callReveal();
     }
+    async function callEdit(lid) {
+        var id = S.callOpen, c = callById(id), l = c && (c.lines || []).filter(function (x) { return x.id === lid; })[0];
+        if (!l) return;
+        var two = !!l.tr || l.from === 'ai';
+        var v = await modal('<div class="f-t">' + (l.from === 'ai' ? esc(shortAi()) + ' 말 고치기' : '내 말 고치기') + '</div>' +
+            (two ? '<div class="hint">일본어 (원문)</div><textarea class="in sm" id="eb-ja">' + esc(l.text || '') + '</textarea>' +
+                   '<div class="hint" style="margin-top:8px">한국어 (해석)</div><textarea class="in sm" id="eb-ko">' + esc(l.tr ? (l.from === 'ai' ? trOf(l) : l.tr) : '') + '</textarea>'
+                 : '<textarea class="in sm" id="eb-ja">' + esc(l.text || '') + '</textarea>'),
+            [{ label: '삭제', cls: 'danger', value: 'del' }, { label: '취소', value: null },
+             { label: '저장', cls: 'main', value: function (m) { var ko = $('#eb-ko', m); return { ja: $('#eb-ja', m).value.trim(), ko: ko ? ko.value.trim() : null }; } }]);
+        if (!v) return;
+        if (v === 'del') {
+            if (!(await confirmBox('이 말을 지울까요?', '삭제'))) return;
+            callSave(id, function (x) { x.lines = (x.lines || []).filter(function (y) { return y.id !== lid; }); }, '통화 고치기');
+            return;
+        }
+        if (!v.ja) return;
+        callSave(id, function (x) {
+            (x.lines || []).forEach(function (y) {
+                if (y.id !== lid) return;
+                y.text = v.ja;
+                if (v.ko) y.tr = v.ko; else if (v.ko === '') delete y.tr;
+            });
+        }, '통화 고치기');
+    }
     function bindCall(el) {
+        longPress(el, '.cl-l[data-lid]', function (b) { callEdit(b.dataset.lid); });
         // 보내기 버튼을 눌러도 입력 칸이 포커스를 잃지 않게 (안 그러면 버튼판이 다시 나오면서 버튼이 밀려남 · 키보드도 그대로)
         el.addEventListener('pointerdown', function (e) { if (e.target.closest('#cl-send')) e.preventDefault(); });
         el.addEventListener('mousedown', function (e) { if (e.target.closest('#cl-send')) e.preventDefault(); });
@@ -1441,12 +1478,13 @@
             else if (k === 'answer') callAnswer();
             else if (k === 'say') callSay();
             else if (k === 'retry') { S.callErr = false; callKick(); }
-            else if (k === 'speaker') { S.callSpk = !S.callSpk; renderCall(); }
+            else if (k === 'speaker') { S.callKo = !callKo(); renderCall(); toast(S.callKo ? '가 한국어 해석으로 볼게요' : 'あ 일본어 원문으로 볼게요', 1400); }
             else if (k === 'mute') { S.callMute = !S.callMute; renderCall(); }
             else if (k === 'keypad') { var ta = $('#cl-in'); if (ta) ta.focus(); }
         });
         el.addEventListener('input', function (e) {
             if (e.target.id !== 'cl-in') return;
+            S.callTyped = Date.now();
             $('#cl-send').classList.toggle('off', !e.target.value.trim());
             e.target.style.height = 'auto'; e.target.style.height = Math.min(110, e.target.scrollHeight) + 'px';
         });

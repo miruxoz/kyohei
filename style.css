@@ -1003,3 +1003,12 @@ html.in-call, html.in-call body { overflow: hidden; }
 .sheet .ctx-b button { flex: 1; width: auto; text-align: center; padding: 13px 10px; border-radius: 14px; font-size: 15px; background: rgba(255,255,255,.12); color: #fff; }
 .sheet .ctx-b .call-again { background: #34c759; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; }
 .ctx-b .call-again svg { width: 18px; height: 18px; }
+
+/* 통화: 준비 중… · 꾹 눌러 고치기 · 통화 위에 뜨는 창 */
+.cl-prep { font-size: 15px; color: rgba(255,255,255,.62); }
+.cl-prep b { font-weight: inherit; animation: cl-dot 1.2s infinite; opacity: .2; }
+.cl-prep b:nth-child(2) { animation-delay: .2s; }
+.cl-prep b:nth-child(3) { animation-delay: .4s; }
+@keyframes cl-dot { 0%, 60%, 100% { opacity: .2; } 30% { opacity: 1; } }
+.cl-l[data-lid] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: default; }
+html.in-call .modal, html.in-call .toast, html.in-call #toast { z-index: 90; }
