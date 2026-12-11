@@ -973,6 +973,14 @@ def take_tr(text, trs, ja_all=False):
         if tr and l.strip():
             trs.append(tr.strip())
             l = l.rstrip() + f' ⁅{len(trs) - 1}⁆'
+        elif tr:                                    # [[해석]] 만 한 줄에 → 해석이 아직 없는 위 일본어 줄에 차례로 (몰아 쓴 해석도)
+            last = max([i for i, x in enumerate(out) if TR_TOKEN.search(x)] or [-1])
+            i = next((i for i in range(last + 1, len(out)) if KANA.search(KAOMOJI.sub('', out[i]))
+                      and not special(REPLY_MARK.sub('', out[i]).strip())), None)
+            if i is not None:
+                trs.append(tr.strip())
+                out[i] += f' ⁅{len(trs) - 1}⁆'
+                continue
         out.append(l)
     return '\n'.join(out)
 
@@ -1947,7 +1955,9 @@ def call_summary(cfg, c, r=None):
     lines = c.get('lines') or []
     talk = ' / '.join(f"{a if x['from'] == 'ai' else u}: {x.get('tr') or x.get('text') or ''}" for x in lines)
     head = fix_josa(f"📞 {caller}이(가) 건 전화 ") + (f'{call_mins(c)}분' if st == 'end' else '통화 중')
-    return f"({head}{' — ' + clip(talk, 900) if talk else ''})"
+    if len(talk) > 900:                 # 길면 끝부분을 남김 (어떻게 끝났는지가 더 중요)
+        talk = '…' + talk[-900:].lstrip()
+    return f"({head}{' — ' + talk if talk else ''})"
 
 
 def call_ok(store):
@@ -2005,13 +2015,17 @@ def make_after(store, cfg, c):
     stamps = ai_stamps()
     u = C(cfg, 'user_name')
     who_end = '네가' if c.get('end_by') == 'ai' else f'{u}이(가)'
+    talk = '\n'.join(f"{who(cfg, x)}: {x.get('tr') or x.get('text') or ''}" for x in (c.get('lines') or [])[-40:])
     prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. 방금 {u}와(과) 전화 통화를 했고, {who_end} 끊었어. "
                        f"통화가 끝나자마자 네가 메신저로 {u}에게 짧은 메시지를 보내.\n\n") +
               f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
               f"# 일정 (오늘부터 2주)\n{events_ctx(store, cfg)}\n\n"
               f"# 대화 (마지막이 방금 끝난 통화)\n{history(store, cfg)}\n\n"
+              f"# 방금 끝난 통화 전체 (마지막이 끊기 직전에 한 말)\n{talk}\n\n"
               "# 이번에 보낼 것\n"
               "- 통화 끊고 바로 보내는 톡: 통화의 여운, 못다 한 말, 통화에서 나온 얘기에 이어지는 한마디 (예: 목소리 들으니까 더 보고 싶어졌잖아 / 조심히 들어가 / 잘 자).\n"
+              + fix_josa(f"- 통화가 어떤 분위기로 끝났는지(다정했는지, 장난쳤는지, {u}이(가) 삐지거나 화났는지)를 끝부분에서 꼭 읽고, 그 분위기에서 바로 이어지게 써. "
+                         f"{u}이(가) 서운해하거나 화난 채로 끊었으면 장난치지 말고 그 마음부터 챙겨.\n") +
               "- 통화에서 이미 한 말을 그대로 되풀이하지 마. 말풍선 1~2개로 짧게.\n\n"
               f"# 쓰는 법\n{names(cfg, P(cfg, 'chat', '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.'))}\n"
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 2줄.\n"
