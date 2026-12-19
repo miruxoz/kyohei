@@ -810,7 +810,9 @@ NOTE_RULE = ('- 아주 가끔(정말 남겨 둘 만한 게 생겼을 때만, 대
              '할 일·계획(예: 주변 사람에게 시킬 일), {user} 관찰 기록(먹은 것·안 먹은 것·좋아하는 것), 다짐 같은 것. '
              '제목은 짧게, 내용은 1~3문장, 네 성격이 드러나게.\n'
              '  노트는 메모장이지 일기장이 아니야: 애정 표현·감상(귀여워서 심장이…, 보고 싶다 같은 것)은 채팅으로 하고 노트엔 쓰지 마.\n'
-             '  아래 노트장에 이미 있는 노트에 덧붙이려면 그 제목을 똑같이 쓰고, 내용엔 새로 덧붙일 문장만 써 '
+             '  새 노트가 기본이야: 아래 노트장에 있는 노트와 주제가 조금이라도 다르면 꼭 새 제목으로 새 노트를 써 '
+             '(두루뭉술한 노트 하나에 이것저것 모으지 마. 제목만 봐도 무슨 메모인지 알게).\n'
+             '  덧붙이기는 예외야: 같은 목록을 이어 쓸 때만(예: 사 갈 것 목록에 하나 더) 그 노트 제목을 똑같이 쓰고 내용엔 새로 덧붙일 문장만 써 '
              '(앞에 있던 내용을 다시 쓰지 마. 이미 적힌 것과 같은 얘기면 아예 붙이지 마).')
 
 
@@ -832,7 +834,8 @@ def notes_ctx(store, cfg):
     return '\n'.join(out)
 
 
-NOTE_PER_DAY = 2                 # 쿄헤이 노트는 하루 2번까지 (새로 쓰기 + 덧붙이기)
+NOTE_PER_DAY = 2                 # 쿄헤이 새 노트는 하루 2번까지
+NOTE_ADD_PER_DAY = 1             # 있던 노트에 덧붙이기는 하루 1번까지 (따로 셈)
 NOTE_GAP = timedelta(hours=3)    # 같은 노트에 덧붙이는 건 3시간에 한 번
 NOTE_SENT = re.compile(r'(?<=[.!?。！？…~])\s+|\n+')
 
@@ -2219,12 +2222,17 @@ def apply(store, patch):
     notes = store.setdefault('notes', [])
     for a in patch.get('notes_add') or []:            # 같은 제목의 쿄헤이 노트가 있으면 새 문장만 뒤에 덧붙이기
         day = a['at'][:10]
-        log = [x for x in store.get('note_log') or [] if x[:10] >= (now() - timedelta(days=2)).strftime('%Y-%m-%d')]
-        if sum(1 for x in log if x[:10] == day) >= NOTE_PER_DAY:
-            print('노트 안 씀 (오늘 횟수 다 씀)')
-            continue
+        cut = (now() - timedelta(days=2)).strftime('%Y-%m-%d')
+        log = [x for x in store.get('note_log') or [] if x[:10] >= cut]
+        add_log = [x for x in store.get('note_add_log') or [] if x[:10] >= cut]
         key = re.sub(r'\s+', '', a['title'])
         same = next((n for n in notes if n.get('from') == 'ai' and re.sub(r'\s+', '', n.get('title') or '') == key), None)
+        if same and sum(1 for x in add_log if x[:10] == day) >= NOTE_ADD_PER_DAY:
+            print('노트 안 덧붙임 (오늘 덧붙이기 다 씀)')
+            continue
+        if not same and sum(1 for x in log if x[:10] == day) >= NOTE_PER_DAY:
+            print('노트 안 씀 (오늘 새 노트 횟수 다 씀)')
+            continue
         if same:
             last = same.get('ai_upd') or same.get('upd') or same.get('at') or ''
             if last and datetime.fromisoformat(a['at']) - datetime.fromisoformat(last) < NOTE_GAP:
@@ -2236,10 +2244,11 @@ def apply(store, patch):
                 continue
             same['body'] = ((same.get('body') or '').rstrip() + '\n' + ' '.join(x.strip() for x in new)).strip()
             same['upd'] = same['edited'] = same['ai_upd'] = a['at']
+            store['note_add_log'] = add_log + [a['at']]
         else:
             notes.append({'id': new_id('n'), 'from': 'ai', 'title': a['title'], 'body': a['body'],
                           'at': a['at'], 'upd': a['at'], 'ai_upd': a['at'], 'model': a.get('model'), 'comments': []})
-        store['note_log'] = log + [a['at']]
+            store['note_log'] = log + [a['at']]
     evs = store.setdefault('events', [])
     have = {e.get('id') for e in evs}
     for e in patch.get('events_add') or []:
