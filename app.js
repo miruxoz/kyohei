@@ -122,13 +122,17 @@
         return modal('<div class="f-t">' + esc(title) + '</div><textarea class="in">' + esc(text) + '</textarea>',
             [{ label: '취소', value: null }, { label: '저장', cls: 'main', value: function (m) { return $('textarea', m).value; } }]);
     }
-    function sheet(preview, items) {        // items: [{label, fn}]
+    var REACTS = ['❤️', '😂', '👍', '😮', '😢', '😡'];      // 말풍선 반응 (LINE 처럼)
+    function sheet(preview, items, rx) {    // items: [{label, fn}] · rx: { cur, fn(이모지) } 면 맨 위에 반응 줄
         var sh = $('#sheet');
         sh.innerHTML = '<div class="sh">' + (preview ? '<div class="sh-prev">' + esc(preview) + '</div>' : '') +
+            (rx ? '<div class="sh-rx">' + REACTS.map(function (e) { return '<button type="button" data-rx="' + e + '" class="' + (rx.cur === e ? 'on' : '') + '">' + e + '</button>'; }).join('') + '</div>' : '') +
             items.map(function (it, i) { return '<button type="button" data-i="' + i + '">' + esc(it.label) + '</button>'; }).join('') +
             '<button type="button" data-i="x">닫기</button></div>';
         sh.classList.remove('hidden');
         sh.onclick = function (e) {
+            var x = e.target.closest('[data-rx]');
+            if (x) { sh.classList.add('hidden'); rx.fn(x.dataset.rx); return; }
             var b = e.target.closest('[data-i]');
             if (!b && e.target !== sh) return;
             sh.classList.add('hidden');
@@ -799,6 +803,8 @@
         } else inner = fmt(shown);
         if (opts && opts.tail) cls += ' tail';
         if (r.re && rqInside(r)) { cls += ' has-rq'; inner = rqHTML(r, true) + '<span class="rq-sep"></span>' + inner; }     // 답장: 원래 메시지 + 흐린 줄 + 내 말 (한 말풍선)
+        var rx = r.react ? [r.react.ai, r.react.me].filter(Boolean) : [];
+        if (rx.length && r.kind !== 'call') { cls += ' has-rx'; inner += '<span class="rx">' + rx.map(esc).join('') + '</span>'; }
         return '<div class="' + cls + '" data-id="' + esc(r.id) + '">' + (r.fav ? '<span class="fav">♥</span>' : '') + inner + '</div>';
     }
 
@@ -1239,7 +1245,13 @@
                 Core.modifyJSON(CHAT, EMPTY(), function (d) { d.chat = (d.chat || []).filter(function (x) { return x.id !== r.id; }); }, '삭제')
                     .then(function (d) { adopt(d); renderChat(); }).catch(function (e) { toast(errText(e)); reloadChat(true); });
             } }
-        ].filter(Boolean));
+        ].filter(Boolean), { cur: (r.react || {}).me, fn: function (e) {
+            patchRow(r.id, function (x) {
+                x.react = x.react || {};
+                if (x.react.me === e) delete x.react.me; else x.react.me = e;       // 같은 걸 또 누르면 빼기
+                if (!x.react.me && !x.react.ai) delete x.react;
+            }, '반응');
+        } });
     }
 
     // ---------------------------------------------------------------- 전화 (글자로 통화 · 아이폰 통화 화면처럼)

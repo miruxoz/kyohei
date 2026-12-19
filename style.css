@@ -1078,3 +1078,13 @@ html.in-call .sheet { z-index: 30; }
 .cbg-t { flex: 1; min-width: 0; }
 .cbg-t .btns { margin-top: 8px; }
 .us-no { font-size: 11px; font-weight: 500; color: var(--sub); margin-left: 6px; }
+
+/* 말풍선 반응 (LINE 처럼 말풍선 아래 귀퉁이에 작게) */
+.bub.has-rx { margin-bottom: 14px; }
+.bub .rx { position: absolute; bottom: -14px; display: flex; gap: 1px; padding: 1px 6px; border-radius: 12px; background: var(--sheet, #fff);
+  box-shadow: 0 1px 4px rgba(0,0,0,.2); font-size: 13px; line-height: 20px; z-index: 2; white-space: nowrap; pointer-events: none; }
+.row.ai .bub .rx { right: 4px; }
+.row.me .bub .rx { left: 4px; }
+.sheet .sh-rx { display: flex; justify-content: space-around; padding: 0 4px 10px; border-bottom: 1px solid var(--sep); margin-bottom: 4px; }
+.sheet .sh .sh-rx button { width: 46px; height: 46px; padding: 0; text-align: center; font-size: 27px; border-radius: 50%; line-height: 46px; }
+.sheet .sh .sh-rx button.on { background: var(--fill); }

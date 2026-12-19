@@ -533,7 +533,33 @@ def quote_of(cfg, r):
     return f"(↪ {who(cfg, o)}의 '{clip(body.strip(), 40)}'에 대한 답장) "
 
 
+REACTS = ['❤️', '😂', '👍', '😮', '😢', '😡']
+REACT_MARK = re.compile(r'\s*\[\[\s*반응\s*[:：]\s*#?\s*(\d+)\s*([^\]]*?)\s*\]\]\s*')
+REACT_RULE = ('- 아주 가끔, {user}의 말풍선에 이모지 반응을 달고 싶으면 답 맨 마지막 줄에 [[반응: #번호 이모지]]를 붙여 '
+              '(이모지는 ❤️ 😂 👍 😮 😢 😡 중 하나만. 화면엔 그 말풍선 귀퉁이에 작게 달려). 남발하지 마. '
+              '대화에 ⟪반응: …⟫ 으로 보이는 건 둘이 서로 말풍선에 남긴 반응이야.\n')
+
+
+def take_reacts(text):
+    """[[반응: #번호 이모지]] → [{id, e}] (아는 번호 · 정해진 이모지만)"""
+    out = []
+    for n, e in REACT_MARK.findall(text):
+        e = e.strip()
+        hit = next((x for x in REACTS if e and (e == x or e.replace('\ufe0f', '') == x.replace('\ufe0f', ''))), None)
+        if hit and HIST_REFS.get(n) and not any(o['id'] == HIST_REFS[n] for o in out):
+            out.append({'id': HIST_REFS[n], 'e': hit})
+    return REACT_MARK.sub('\n', text).strip(), out
+
+
 def history_line(cfg, r, ref=None):
+    line = history_line_(cfg, r, ref)
+    rx = r.get('react') or {}
+    got = [f"{C(cfg, 'user_name')} {rx['me']}" if rx.get('me') else '', f"{C(cfg, 'ai_name')} {rx['ai']}" if rx.get('ai') else '']
+    got = [x for x in got if x]
+    return line + (f" ⟪반응: {', '.join(got)}⟫" if got else '')
+
+
+def history_line_(cfg, r, ref=None):
     t = f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}{' ' + ref if ref else ''}: " + (quote_of(cfg, r) if r.get('re') else '')
     if r.get('img'):
         return t + f"(사진을 보냄{' — 아래 첨부' if r.get('_new') else ''}) {r.get('text') or ''}".rstrip()
@@ -756,6 +782,7 @@ def take_tags(text):
     """[[상태: …]] [[잠]] 표시를 떼어 냄 → (남은 글, 새 상태 또는 None, 잠 여부)"""
     st = [m.strip() for m in STATUS_MARK.findall(text) if m.strip()]
     sleep = bool(SLEEP_MARK.search(text))
+    text = REACT_MARK.sub('\n', text)          # 반응 표시는 채팅 답장에서만 씀 (다른 데선 그냥 지움)
     text = SLEEP_MARK.sub('', STATUS_MARK.sub('', text))
     return text, (clip(st[-1].strip('「」"'), 40) if st else None), sleep
 
@@ -1091,11 +1118,13 @@ def make_chat(store, cfg):
               f"{stamp_rule(cfg, stamps)}"
               f"{names(cfg, REPLY_RULE.replace('{last}', str(len(HIST_REFS)))) if reply_ok(store) and len(HIST_REFS) > 1 else ''}"
               f"{names(cfg, CALL_RULE) if call_ok(store) else ''}"
+              f"{names(cfg, REACT_RULE) if HIST_REFS else ''}"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     if imgs:
         prompt += fix_josa(f'\n- {u}이(가) 사진을 보냈어 (첨부). 사진을 직접 보고 그 내용에 맞게 반응해.')
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
                          think_level=think(cfg, 'chat'), images=imgs, wait=60)   # 메시지는 1분 넘게 붙잡고 있지 않음
+    text, reacts = take_reacts(text)
     text, status, sleep = take_tags(text)
     text, ring = take_call(text)
     text, found = take_notes(text)
@@ -1103,6 +1132,8 @@ def make_chat(store, cfg):
     at = stamp()
     patch = {'chat': reply_guard(store, make_rows(cfg, text, at, model, stamps)),
              'answered_upto': max(r['at'] for r in pending)}
+    if reacts:
+        patch['react'] = reacts
     if ring and call_ok(store) and not sleep:
         ring_patch(patch, stamp(now() + timedelta(seconds=2)))
     if evs:
@@ -2150,6 +2181,10 @@ def apply(store, patch):
     for r in patch.get('chat') or []:
         if r['id'] not in ids:
             store['chat'].append(r)
+    for x in patch.get('react') or []:          # 쿄헤이가 세이 말풍선에 단 반응
+        r = next((y for y in store['chat'] if y.get('id') == x['id']), None)
+        if r is not None:
+            r.setdefault('react', {})['ai'] = x['e']
     if patch.get('answered_upto') and patch['answered_upto'] > (store.get('answered_upto') or ''):
         store['answered_upto'] = patch['answered_upto']
     st = patch.get('status')
