@@ -126,18 +126,36 @@
     function sheet(preview, items, rx) {    // items: [{label, fn}] · rx: { cur, fn(이모지) } 면 맨 위에 반응 줄
         var sh = $('#sheet');
         sh.innerHTML = '<div class="sh">' + (preview ? '<div class="sh-prev">' + esc(preview) + '</div>' : '') +
-            (rx ? '<div class="sh-rx">' + REACTS.map(function (e) { return '<button type="button" data-rx="' + e + '" class="' + (rx.cur === e ? 'on' : '') + '">' + e + '</button>'; }).join('') + '</div>' : '') +
+            (rx ? '<div class="sh-rx">' + REACTS.concat(rx.cur && REACTS.indexOf(rx.cur) < 0 ? [rx.cur] : []).map(function (e) { return '<button type="button" data-rx="' + esc(e) + '" class="' + (rx.cur === e ? 'on' : '') + '">' + esc(e) + '</button>'; }).join('') +
+                '<button type="button" class="rx-plus" data-rxplus aria-label="다른 이모지">＋</button></div>' : '') +
             items.map(function (it, i) { return '<button type="button" data-i="' + i + '">' + esc(it.label) + '</button>'; }).join('') +
             '<button type="button" data-i="x">닫기</button></div>';
         sh.classList.remove('hidden');
         sh.onclick = function (e) {
             var x = e.target.closest('[data-rx]');
             if (x) { sh.classList.add('hidden'); rx.fn(x.dataset.rx); return; }
+            if (e.target.closest('[data-rxplus]')) { sh.classList.add('hidden'); pickEmoji().then(function (em) { if (em) rx.fn(em); }); return; }
             var b = e.target.closest('[data-i]');
             if (!b && e.target !== sh) return;
             sh.classList.add('hidden');
             if (b && b.dataset.i !== 'x') items[+b.dataset.i].fn();
         };
+    }
+    // 아무 이모지나 하나 (키보드에서 이모지를 골라 넣으면 첫 이모지만 씀)
+    function firstEmoji(t) {
+        var parts = typeof Intl.Segmenter === 'function' ? Array.from(new Intl.Segmenter().segment(t || ''), function (x) { return x.segment; }) : Array.from(t || '');
+        return parts.filter(function (g) { return /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g); })[0] || '';
+    }
+    async function pickEmoji() {
+        var pending = modal('<div class="f-t">다른 이모지로 반응</div><div class="hint">키보드에서 🌐(지구본)을 눌러 이모지 자판으로 바꾼 뒤 하나 골라 주세요.</div>' +
+            '<input class="in rx-in" id="rx-in" inputmode="text" autocomplete="off" placeholder="😊">',
+            [{ label: '취소', value: null }, { label: '달기', cls: 'main', value: function (m) { return $('#rx-in', m).value; } }]);
+        setTimeout(function () { var i = $('#rx-in'); if (i) i.focus(); }, 60);
+        var v = await pending;
+        if (v == null) return '';
+        var e = firstEmoji(v);
+        if (!e) toast('이모지를 하나 넣어 주세요');
+        return e;
     }
     function autoGrow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, ta.classList.contains('in') ? 600 : 132) + 'px'; }
     async function copy(text) {

@@ -1088,3 +1088,8 @@ html.in-call .sheet { z-index: 30; }
 .sheet .sh-rx { display: flex; justify-content: space-around; padding: 0 4px 10px; border-bottom: 1px solid var(--sep); margin-bottom: 4px; }
 .sheet .sh .sh-rx button { width: 46px; height: 46px; padding: 0; text-align: center; font-size: 27px; border-radius: 50%; line-height: 46px; }
 .sheet .sh .sh-rx button.on { background: var(--fill); }
+
+.sheet .sh .sh-rx button { width: 42px; height: 42px; line-height: 42px; font-size: 25px; flex: none; }
+.sheet .sh-rx { justify-content: space-between; gap: 2px; }
+.sheet .sh .sh-rx .rx-plus { font-size: 22px; color: var(--sheetSub); background: var(--fill); }
+.modal .rx-in { font-size: 30px; text-align: center; height: 56px; width: 100%; box-sizing: border-box; display: block; margin-top: 10px; }

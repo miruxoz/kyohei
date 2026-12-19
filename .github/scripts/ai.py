@@ -18,6 +18,7 @@ import argparse
 import random
 import base64
 import hashlib
+import unicodedata
 import json
 import os
 import re
@@ -536,8 +537,23 @@ def quote_of(cfg, r):
 REACTS = ['❤️', '😂', '👍', '😮', '😢', '😡']
 REACT_MARK = re.compile(r'\s*\[\[\s*반응\s*[:：]\s*#?\s*(\d+)\s*([^\]]*?)\s*\]\]\s*')
 REACT_RULE = ('- 아주 가끔, {user}의 말풍선에 이모지 반응을 달고 싶으면 답 맨 마지막 줄에 [[반응: #번호 이모지]]를 붙여 '
-              '(이모지는 ❤️ 😂 👍 😮 😢 😡 중 하나만. 화면엔 그 말풍선 귀퉁이에 작게 달려). 남발하지 마. '
+              '(이모지는 아무거나 딱 하나. 자주 쓰는 건 ❤️ 😂 👍 😮 😢 😡. 화면엔 그 말풍선 귀퉁이에 작게 달려). 남발하지 마. '
               '대화에 ⟪반응: …⟫ 으로 보이는 건 둘이 서로 말풍선에 남긴 반응이야.\n')
+
+
+def one_emoji(e):
+    """이모지 하나뿐이면 그대로 (글자·숫자가 섞였거나 너무 길면 None). 피부색·합친 이모지(👩‍❤️‍👨)·국기도 됨"""
+    if not e or len(e) > 12:
+        return None
+    cats = [unicodedata.category(ch) for ch in e]
+    if not any(c == 'So' for c in cats) and not all(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in e):
+        return None
+    if any(c[0] in 'LNPZ' and ch not in '\u200d' for c, ch in zip(cats, e)):
+        return None
+    if all(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in e):          # 국기 = 글자 두 개가 한 이모지
+        return e if len(e) == 2 else None
+    heads = sum(1 for i, (c, ch) in enumerate(zip(cats, e)) if c == 'So' and (i == 0 or e[i - 1] != '\u200d'))
+    return e if heads == 1 else None             # 여러 개 이어 쓴 건 안 받음
 
 
 def take_reacts(text):
@@ -545,7 +561,7 @@ def take_reacts(text):
     out = []
     for n, e in REACT_MARK.findall(text):
         e = e.strip()
-        hit = next((x for x in REACTS if e and (e == x or e.replace('\ufe0f', '') == x.replace('\ufe0f', ''))), None)
+        hit = next((x for x in REACTS if e and (e == x or e.replace('\ufe0f', '') == x.replace('\ufe0f', ''))), None) or one_emoji(e)
         if hit and HIST_REFS.get(n) and not any(o['id'] == HIST_REFS[n] for o in out):
             out.append({'id': HIST_REFS[n], 'e': hit})
     return REACT_MARK.sub('\n', text).strip(), out
