@@ -1047,7 +1047,7 @@ def clean(text):
     keep = []                                       # 카오모지 안의 * 는 행동 묘사가 아님 → 잠깐 숨겨 둠
     text = KAOMOJI.sub(lambda m: keep.append(m.group(0)) or f'⁽{len(keep) - 1}⁾', text)
     text = re.sub(r'\*[^*\n]+\*', '', text)
-    text = re.sub(r'⁽(\d+)⁾', lambda m: keep[int(m.group(1))], text)
+    text = re.sub(r'⁽(\d+)⁾', lambda m: keep[int(m.group(1))] if int(m.group(1)) < len(keep) else m.group(0), text)
     lines = []
     for l in text.split('\n'):
         t = l.strip()
@@ -1059,6 +1059,17 @@ def clean(text):
 
 
 TAG_SPAN = re.compile(r'\[\[[^\[\]]*\]\]')
+
+
+def strip_acts(text):
+    """*행동 묘사* 지우기. 카오모지 속 별표( *´艸｀)나 [[해석]] 표시 안은 건드리지 않음 (둘을 이어서 통째로 지우던 문제)"""
+    keep = []
+    hold = lambda m: keep.append(m.group(0)) or f'⁽{len(keep) - 1}⁾'
+    text = KAOMOJI.sub(hold, TAG_SPAN.sub(hold, text))
+    text = re.sub(r'\*[^*\n]+\*', '', text)
+    for _ in range(3):                       # 표시 안에 카오모지가 들어 있으면 두 겹
+        text = re.sub(r'⁽(\d+)⁾', lambda m: keep[int(m.group(1))] if int(m.group(1)) < len(keep) else m.group(0), text)
+    return text
 
 
 def join_tags(text):
@@ -1386,7 +1397,7 @@ def make_letter(store, cfg, day, force):
               f"# 쓰는 법\n{names(cfg, P(cfg, 'letter', '손편지. 500~900자. 오늘 나눈 이야기를 떠올리며.'))}\n{names(cfg, LETTER_TR)}\n- 편지 본문만 출력.")
     body, model = gemini(models(cfg, 'main'), system_prompt(cfg), prompt, max_tokens=8192,
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'letter'))
-    body = re.sub(r'\*[^*\n]+\*', '', body).strip()
+    body = strip_acts(body).strip()
     patch = {'letter': {'date': day, 'body': body, 'at': stamp(), 'model': model, 'replies': []}, 'force': force}
     mem = make_memory(store, cfg, letter=(day, body))
     if mem:
@@ -1412,7 +1423,7 @@ def make_reply(store, cfg, day):
               f"# 쓰는 법\n{names(cfg, P(cfg, 'reply', '짧은 추신. 2~5문장.'))}\n{names(cfg, CM_TR)}\n- 본문만.\n" + cm_stamp_rule(cfg, stamps, reps))
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'letter'))
-    text, st = take_stamp(re.sub(r'\*[^*\n]+\*', '', text).strip(), stamps)
+    text, st = take_stamp(strip_acts(text).strip(), stamps)
     if not text and not st:
         return None
     return {'reply': {'date': day, 'item': cm_item('r', text, st, model)}}
@@ -1454,7 +1465,7 @@ def make_note(store, cfg, nid):
     text, _ = take_notes(text)
     text = EVENT_MARK.sub('', text)
     text, st = take_stamp(text, stamps)
-    text = TR_MARK.sub('', re.sub(r'\*[^*\n]+\*', '', text)).strip()
+    text = TR_MARK.sub('', strip_acts(text)).strip()
     if not text and not st:
         return None
     return {'note_comment': {'note': nid, 'item': cm_item('c', text, st, model)}}
@@ -1482,7 +1493,7 @@ def make_qna(store, cfg, day):
                   f"- 1~3문단, 짧고 진심 있게. 네 성격대로 (장난, 쑥스러움, 뻔뻔함 다 좋아).\n" + rule)
         text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
                              temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
-        text = re.sub(r'\*[^*\n]+\*', '', text).strip()
+        text = strip_acts(text).strip()
         return {'qna': {'day': day, 'ai': {'text': text, 'at': stamp(), 'model': model}}} if text else None
     cms = e.get('comments') or []
     if not cms or cms[-1].get('from') != 'me':
@@ -1499,7 +1510,7 @@ def make_qna(store, cfg, day):
               f"# 이번에 쓸 것\n{fix_josa(u + '이(가) 단 마지막 댓글')}에 답댓. 평소 채팅하듯 1~3문장.\n" + rule)
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
-    text, st = take_stamp(re.sub(r'\*[^*\n]+\*', '', text).strip(), stamps)
+    text, st = take_stamp(strip_acts(text).strip(), stamps)
     if not text and not st:
         return None
     return {'qna': {'day': day, 'comment': cm_item('c', text, st, model)}}
@@ -1537,7 +1548,7 @@ def make_diary(store, cfg, day):
                   f"# 이번에 쓸 것\n{fix_josa(u + '이(가) 단 마지막 댓글')}에 답댓. 일기를 들킨 네 성격대로 (당황, 뻔뻔, 쑥스러움). 평소 채팅하듯 1~3문장.\n" + rule)
         text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
                              temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
-        text, st = take_stamp(re.sub(r'\*[^*\n]+\*', '', text).strip(), stamps)
+        text, st = take_stamp(strip_acts(text).strip(), stamps)
         return {'diary_comment': {'day': day, 'item': cm_item('c', text, st, model)}} if text or st else None
     rows = [r for r in store['view'] if diary_day(datetime.fromisoformat(r['at'])) == day]
     prev = sorted(k for k in book if k < day)[-1:]
@@ -1555,7 +1566,7 @@ def make_diary(store, cfg, day):
               f"- 연락이 있었으면 300~600자. 날짜·제목 없이 본문만.\n" + rule)
     body, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, max_tokens=6144,
                          temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'letter'))
-    body = re.sub(r'\*[^*\n]+\*', '', body).strip()
+    body = strip_acts(body).strip()
     return {'diary': {'day': day, 'body': body, 'at': stamp(), 'model': model}} if body else None
 
 

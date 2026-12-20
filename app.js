@@ -2991,12 +2991,12 @@
 
     // 문단마다 일본어 · 한국어(해석)를 나란히 고치는 창 → 고친 글 (취소면 null)
     async function trEdit(title, body) {
-        var ps = splitTr(body), dual = ps.some(function (p) { return p.ko != null; });
+        var ps = splitTr(body), dual = ps.some(function (p) { return p.ko != null; }) || /[\u3040-\u30ff]/.test(body);   // 해석이 빠진 일본어 글도 한국어 칸을 띄움
         var html = '<div class="f-t">' + esc(title) + '</div>' + (dual ? '<div class="hint">문단마다 위는 일본어(원문), 아래는 한국어(해석)예요.</div>' : '') +
             ps.map(function (p, i) {
                 return '<div class="le-p">' + (dual ? '<div class="hint">' + (i + 1) + '번째 문단</div>' : '') +
                     '<textarea class="in sm" data-lja="' + i + '">' + esc(p.ja || '') + '</textarea>' +
-                    (p.ko != null ? '<textarea class="in sm le-ko" data-lko="' + i + '">' + esc(p.ko) + '</textarea>' : '') + '</div>';
+                    (dual ? '<textarea class="in sm le-ko" data-lko="' + i + '" placeholder="한국어 해석">' + esc(p.ko || '') + '</textarea>' : '') + '</div>';
             }).join('');
         var v = await modal(html, [{ label: '취소', value: null }, { label: '저장', cls: 'main', value: function (m) {
             return ps.map(function (p, i) {
