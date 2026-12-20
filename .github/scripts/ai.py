@@ -18,6 +18,7 @@ import argparse
 import random
 import base64
 import hashlib
+import itertools
 import unicodedata
 import json
 import os
@@ -558,6 +559,7 @@ def one_emoji(e):
 
 def take_reacts(text):
     """[[반응: #번호 이모지]] → [{id, e}] (아는 번호 · 정해진 이모지만)"""
+    text = join_tags(text)
     out = []
     for n, e in REACT_MARK.findall(text):
         e = e.strip()
@@ -796,6 +798,7 @@ SLEEP_RULE = '- {user}이(가) 이제 자러 간다고 하면(잘게, 잘자, �
 
 def take_tags(text):
     """[[상태: …]] [[잠]] 표시를 떼어 냄 → (남은 글, 새 상태 또는 None, 잠 여부)"""
+    text = join_tags(text)
     st = [m.strip() for m in STATUS_MARK.findall(text) if m.strip()]
     sleep = bool(SLEEP_MARK.search(text))
     text = REACT_MARK.sub('\n', text)          # 반응 표시는 채팅 답장에서만 씀 (다른 데선 그냥 지움)
@@ -995,7 +998,11 @@ def take_tr(text, trs, ja_all=False):
     ja_all: 전부 일본어로 쓰는 설정이면, 해석 표시 없이 바로 다음 줄에 한국어만 따로 쓴 것도 그 줄의 해석으로"""
     lines = text.split('\n')
     out = []
-    for l in lines:
+    only = lambda x: bool(TR_MARK.search(x)) and not TR_MARK.sub('', x).strip()     # [[해석]] 만 있는 줄
+    queue = None                                     # 해석만 있는 줄이 이어질 때 붙일 일본어 줄들
+    for li, l in enumerate(lines):
+        if l.strip() and not only(l):
+            queue = None
         tr = None
         m = TR_MARK.search(l)
         if ja_all and not m and HANGUL.search(l) and not KANA.search(KAOMOJI.sub('', l)) and not special(l.strip()) and not JA_MARK.search(l):
@@ -1020,10 +1027,14 @@ def take_tr(text, trs, ja_all=False):
         if tr and l.strip():
             trs.append(tr.strip())
             l = l.rstrip() + f' ⁅{len(trs) - 1}⁆'
-        elif tr:                                    # [[해석]] 만 한 줄에 → 해석이 아직 없는 위 일본어 줄에 차례로 (몰아 쓴 해석도)
-            last = max([i for i, x in enumerate(out) if TR_TOKEN.search(x)] or [-1])
-            i = next((i for i in range(last + 1, len(out)) if KANA.search(KAOMOJI.sub('', out[i]))
-                      and not special(REPLY_MARK.sub('', out[i]).strip())), None)
+        elif tr:                                    # [[해석]] 만 한 줄에 → 해석 없는 바로 위 일본어 줄에. k 줄을 몰아 썼으면 위의 k 줄에 차례로
+            if queue is None:
+                k = sum(1 for _ in itertools.takewhile(lambda x: not x.strip() or only(x), lines[li:]) if _.strip())
+                last = max([i for i, x in enumerate(out) if TR_TOKEN.search(x)] or [-1])
+                cands = [i for i in range(last + 1, len(out)) if KANA.search(KAOMOJI.sub('', out[i]))
+                         and not special(REPLY_MARK.sub('', out[i]).strip())]
+                queue = cands[-k:]
+            i = queue.pop(0) if queue else None
             if i is not None:
                 trs.append(tr.strip())
                 out[i] += f' ⁅{len(trs) - 1}⁆'
@@ -1047,8 +1058,17 @@ def clean(text):
     return '\n'.join(lines).strip()
 
 
+TAG_SPAN = re.compile(r'\[\[[^\[\]]*\]\]')
+
+
+def join_tags(text):
+    """[[해석: …]] 같은 표시 안에서 줄을 바꿨으면 한 줄로 (줄 단위로 읽어서 갈라지면 표시를 못 알아봄)"""
+    return TAG_SPAN.sub(lambda m: re.sub(r'\s*\n\s*', ' ', m.group(0)), text)
+
+
 def bubbles(cfg, text):
     """→ [(말풍선 글, 해석 또는 None)]"""
+    text = join_tags(text)
     limit = int(C(cfg, 'max_bubbles'))
     name = re.escape(C(cfg, 'ai_name'))
     trs = []
@@ -1487,7 +1507,7 @@ def make_qna(store, cfg, day):
 
 # ---------------------------------------------------------------- 쿄헤이 일기 (chat.json 의 diary = { 날짜: { body, at, model, comments } })
 #   '잘게' 하면 그 답장 뒤에 바로 · 새벽 2시까지 안 자면 2시 예약 실행 때 알아서. 하루 한 번
-DIARY_CUT = 5          # 새벽 5시 전은 전날로 침 (새벽 1시에 쓰는 일기 = 어제 일기)
+DIARY_CUT = 6          # 새벽 6시 전은 전날로 침 (새벽 1시에 쓰는 일기 = 어제 일기 · 새벽 예약 실행이 늦어져도 오늘 일기로 안 씀)
 DIARY_LATE = 2         # 새벽 2시 넘으면 '잘게' 없어도 씀
 
 

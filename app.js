@@ -1794,7 +1794,7 @@
         }
         var cms = e.comments || [], aiN = cms.filter(function (c) { return c.from === 'ai'; }).length, busy = S.diaryBusy[S.diaryOpen];
         $('.title', o).textContent = diaryTitle(S.diaryOpen);
-        var html = '<article class="paper diary-paper"><div class="pd">' + esc(shortAi()) + '의 일기 · ' + esc(timeLabel(e.at)) + '</div>' + letterHTML(e.body || '') + '</article>' +
+        var html = '<article class="paper diary-paper" data-dpaper="' + esc(S.diaryOpen) + '"><div class="pd">' + esc(shortAi()) + '의 일기 · ' + esc(timeLabel(e.at)) + '</div>' + letterHTML(e.body || '') + '</article>' +
             '<div class="note-cms">' + cms.map(function (c) {
                 return '<div class="ncm ' + (c.from === 'ai' ? 'ai' : 'me') + '"><div class="ncm-h"><b>' + esc(noteWho(c.from)) + '</b><small>' + esc(timeLabel(c.at)) + '</small></div>' +
                     cmText(c, c.from === 'ai' ? letterHTML(c.text || '') : fmt(c.text || '')) + cmStampHTML(c) + '</div>';
@@ -1828,6 +1828,30 @@
             }, '일기 댓글'));
         } catch (err) { toast(errText(err)); renderNotes(); return; }
         cmStamp = null; askDiary(day);
+    }
+    // 일기 꾹 누르기: 고치기 · 복사 · 삭제
+    function diaryMenu(day) {
+        var e = (S.chat.diary || {})[day]; if (!e) return;
+        sheet(diaryTitle(day) + ' 일기', [
+            { label: '✎ 고치기', fn: async function () {
+                var v = await trEdit('일기 고치기', e.body || '');
+                if (v == null) return;
+                if (!v.trim()) { toast('내용이 비었어요'); return; }
+                try {
+                    adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) { var x = (d.diary || {})[day]; if (x) { x.body = v; x.edited = stamp(); } }, '일기 고치기'));
+                    renderNotes(); toast('일기를 고쳤어요');
+                } catch (err) { toast('저장 못 했어요: ' + errText(err), 3500); }
+            } },
+            { label: '⎘ 복사', fn: function () { copy(letterPlain(e.body || '')); } },
+            { label: '✕ 삭제', fn: async function () {
+                if (!(await confirmBox('이 일기를 지울까요? 댓글도 같이 사라져요.', '삭제'))) return;
+                try {
+                    adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) { delete (d.diary || {})[day]; }, '일기 삭제'));
+                    if (S.diaryOpen === day) S.diaryOpen = null;
+                    renderNotes(); toast('일기를 지웠어요');
+                } catch (err) { toast(errText(err)); }
+            } }
+        ]);
     }
     function noteClick(e) {
         var tb = e.target.closest('[data-ntab]'); if (tb) { if (S.noteTab !== tb.dataset.ntab) { S.noteTab = tb.dataset.ntab; renderNotes(); } return; }
@@ -4307,6 +4331,7 @@
         longPress($('#letters'), '[data-letter]', function (el) { letterMenu(el.dataset.letter); });
         longPress($('#letter-view'), '.paper', function (el) { letterMenu(el.dataset.paper); });
         longPress($('#letter-view'), '.thread .bub[data-id]', function (el) { if (S.letterOpen) cmMenu('letter', S.letterOpen, el.dataset.id.replace(/_st$/, '')); });
+        longPress($('#overlay'), '.diary-paper[data-dpaper], [data-diary]', function (el) { if (S.notesOn) diaryMenu(el.dataset.dpaper || el.dataset.diary); });
         longPress($('#overlay'), '.ncm[data-qcmid]', function (el) { if (S.qnaOn && S.qnaOpen) cmMenu('qna', S.qnaOpen, el.dataset.qcmid); });
         $('#letter-view').addEventListener('click', function (e) {
             if (e.target.closest('#btn-reply')) sendReply(S.letterOpen);
