@@ -822,9 +822,15 @@
         if (opts && opts.tail) cls += ' tail';
         if (r.re && rqInside(r)) { cls += ' has-rq'; inner = rqHTML(r, true) + '<span class="rq-sep"></span>' + inner; }     // 답장: 원래 메시지 + 흐린 줄 + 내 말 (한 말풍선)
         var rx = r.react ? [r.react.ai, r.react.me].filter(Boolean) : [];
-        if (rx.length && r.kind !== 'call') { cls += ' has-rx'; inner += '<span class="rx">' + rx.map(esc).join('') + '</span>'; }
+        var rk = r.kind !== 'call' ? rx.join('') : '';      // 반응이 새로 달렸을 때만 뿅 (바로 다시 그려져도 잠깐은 유지)
+        if (RXON && rk && (r.id in RXSEEN) && RXSEEN[r.id] !== rk) RXPOP[r.id] = Date.now() + 600;
+        var rxNew = RXPOP[r.id] > Date.now();
+        RXSEEN[r.id] = rk; if (!RXT) RXT = setTimeout(function () { RXON = true; }, 0);
+        if (rk) { cls += ' has-rx'; inner += '<span class="rx' + (rxNew ? ' pop' : '') + '">' + rx.map(esc).join('') + '</span>'; }
         return '<div class="' + cls + '" data-id="' + esc(r.id) + '">' + (r.fav ? '<span class="fav">♥</span>' : '') + inner + '</div>';
     }
+
+    var RXSEEN = {}, RXPOP = {}, RXON = false, RXT = 0;       // 말풍선별로 마지막에 본 반응 (새 반응 뿅 효과용)
 
     // ---- 답장 (말풍선을 왼쪽으로 쓱 · 꾹 눌러 '답장')
     function rqText(o) {
@@ -2636,6 +2642,7 @@
         var p = feedPost(id); if (!p) return;
         var on = !(p.likes || {}).me, at = stamp();
         p.likes = Object.assign({}, p.likes); if (on) p.likes.me = at; else delete p.likes.me; renderFeed();     // 먼저 보이게
+        if (on) document.querySelectorAll('[data-fp="' + id + '"] [data-flike]').forEach(function (b) { b.classList.add('burst'); });   // 좋아요 터짐
         await feedSave(function (f) { var x = f.posts.filter(function (y) { return y.id === id; })[0]; if (!x) return; x.likes = x.likes || {}; if (on) x.likes.me = x.likes.me || at; else delete x.likes.me; }, on ? '피드 좋아요' : '피드 좋아요 취소');
     }
     async function feedBm(id) {

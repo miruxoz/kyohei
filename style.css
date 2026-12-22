@@ -1093,3 +1093,26 @@ html.in-call .sheet { z-index: 30; }
 .sheet .sh-rx { justify-content: space-between; gap: 2px; }
 .sheet .sh .sh-rx .rx-plus { font-size: 22px; color: var(--sheetSub); background: var(--fill); }
 .modal .rx-in { font-size: 30px; text-align: center; height: 56px; width: 100%; box-sizing: border-box; display: block; margin-top: 10px; }
+
+/* 애니메이션 미리보기에서 고른 것들 */
+/* 4 팝인: 새 반응 */
+.bub .rx.pop { animation: rxPop .45s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes rxPop { 0% { transform: scale(0); } 60% { transform: scale(1.3); } 100% { transform: scale(1); } }
+/* 89 모달 뿅 */
+.modal:not(.hidden) { animation: mdFade .18s ease-out; }
+.modal:not(.hidden) .mb { animation: mdPop .28s cubic-bezier(.3, 1.4, .5, 1); }
+@keyframes mdFade { from { opacity: 0; } }
+@keyframes mdPop { from { transform: scale(.85); opacity: 0; } }
+/* 80 좋아요 터짐 */
+.fp-act [data-flike] { position: relative; }
+.fp-act [data-flike].burst svg.i { animation: lkPop .45s cubic-bezier(.3, 1.6, .5, 1); }
+.fp-act [data-flike].burst::before, .fp-act [data-flike].burst::after { content: ""; position: absolute; left: 9px; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -2px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, #f91880 0 2px, transparent 2.5px) 50% 0 / 6px 6px no-repeat, radial-gradient(circle, #ffb3c8 0 2px, transparent 2.5px) 100% 50% / 6px 6px no-repeat,
+    radial-gradient(circle, #f91880 0 2px, transparent 2.5px) 50% 100% / 6px 6px no-repeat, radial-gradient(circle, #ffc94a 0 2px, transparent 2.5px) 0 50% / 6px 6px no-repeat;
+  animation: lkBurst .5s ease-out forwards; opacity: 0; }
+.fp-act [data-flike].burst::after { transform: rotate(45deg); }
+@keyframes lkPop { 0% { transform: scale(.6); } 50% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@keyframes lkBurst { 0% { opacity: 1; scale: .3; } 100% { opacity: 0; scale: 1.8; } }
+/* 79 알림 숫자 뿅 */
+.fdw-badge { animation: rxPop .4s cubic-bezier(.3, 1.6, .5, 1); }
+@media (prefers-reduced-motion: reduce) { .bub .rx.pop, .modal:not(.hidden), .modal:not(.hidden) .mb, .fp-act [data-flike].burst svg.i, .fdw-badge { animation: none; } .fp-act [data-flike].burst::before, .fp-act [data-flike].burst::after { display: none; } }
