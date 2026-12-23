@@ -1123,6 +1123,29 @@
         } catch (e) {}
     }
     // 앱을 다시 열었을 때: 답 안 달린 내 말이 있으면 → 답장 담당이 일하는 중이면 기다리고, 아니면 다시 요청
+    // ---- 앱이 쿄헤이 깨우기: 깃허브 예약 실행이 한참 멈춰 있으면, 앱을 열었을 때 대신 선톡 실행을 한 번 부탁
+    var WAKE_GAP = 25 * 60000, WAKE_EVERY = 20 * 60000;
+    async function wakeAI() {
+        if (!S.loaded || S.running || S.waking || !Core.token()) return;
+        var t = Date.now(), h = new Date().getHours(), day = todayStr();
+        if (h < 6) return;                                                           // 새벽엔 안 깨움
+        var at = +(localStorage.getItem('wake_at') || 0); if (t - at < WAKE_EVERY) return;
+        var rows = (S.chat.chat || []).filter(function (r) { return r.kind !== 'call'; }), last = rows[rows.length - 1];
+        var today = rows.filter(function (r) { return (r.at || '').slice(0, 10) === day && (r.at || '').slice(11, 13) >= '06'; });
+        var morning = h < 9 && !today.some(function (r) { return r.kind === 'morning' || r.from === 'me'; });
+        var nudge = last && last.from === 'ai' && t - Date.parse(last.at) > 90 * 60000;
+        if (!morning && !nudge) return;                                              // 보낼 일이 없으면 깨우지도 않음
+        try {
+            var runs = (await Core.api('/actions/workflows/ai.yml/runs?event=schedule&per_page=1')).workflow_runs || [];
+            if (runs[0] && t - Date.parse(runs[0].created_at) < WAKE_GAP) return;    // 예약 실행이 잘 돌고 있으면 그냥 둠
+        } catch (e) { return; }
+        localStorage.setItem('wake_at', String(t)); S.waking = true;
+        var old = S.chat.updated_at;
+        try {
+            if ((await Core.runAI('nudge', { date: 'app' })) === 'success' && !S.running) adopt(await Core.reloadUntilChanged(CHAT, EMPTY(), old, 3)), renderChat();
+        } catch (e) {}
+        S.waking = false;
+    }
     async function resume() {
         if (!S.loaded || S.running || S.timer || S.saving.length) return;
         var mine = (S.chat.chat || []).filter(function (r) { return r.from === 'me' && r.kind !== 'call' && r.at > (S.chat.answered_upto || ''); });
@@ -1981,8 +2004,8 @@
     }
     function qnaAnswers(x) {
         var e = x.e;
-        return '<div class="qa-ans me"><b>' + esc(userName()) + '</b><div class="qa-t">' + fmt(e.me.text || '') + '</div></div>' +
-            '<div class="qa-ans ai"><b>' + esc(shortAi()) + '</b><div class="qa-t">' + letterHTML(e.ai.text || '') + '</div></div>';
+        return '<div class="qa-ans me" data-qans="' + x.day + '|me"><b>' + esc(userName()) + '</b><div class="qa-t">' + fmt(e.me.text || '') + '</div></div>' +
+            '<div class="qa-ans ai" data-qans="' + x.day + '|ai"><b>' + esc(shortAi()) + '</b><div class="qa-t">' + letterHTML(e.ai.text || '') + '</div></div>';
     }
     function qnaCard(x, yest) {
         var e = x.e, busy = S.qnaBusy[x.day], body;
@@ -2063,6 +2086,26 @@
             }, '오늘의 질문 바꾸기'));
         } catch (err) { toast(errText(err)); }
         renderQna();
+    }
+    function qnaAnsMenu(key) {          // 답을 꾹 누르면: 복사 · 삭제 (쿄헤이 답은 지우고 다시 받기도)
+        var day = key.split('|')[0], who = key.split('|')[1], e = (S.chat.qna || {})[day]; if (!e || !e[who]) return;
+        var drop = async function (again) {
+            var msg = who === 'ai' ? shortAi() + ' 답을 지울까요? 댓글도 같이 사라져요.' : '내 답을 지울까요? 다시 적을 수 있어요.';
+            if (!(await confirmBox(msg, '삭제'))) return;
+            try {
+                adopt(await Core.modifyJSON(CHAT, EMPTY(), function (d) {
+                    var x = (d.qna || {})[day]; if (!x) return;
+                    delete x[who]; if (who === 'ai') delete x.comments;
+                }, '오늘의 질문 답 삭제'));
+                renderQna(); qnaDot(); toast('답을 지웠어요');
+                if (again) askQna(day);
+            } catch (err) { toast(errText(err)); }
+        };
+        sheet(who === 'ai' ? shortAi() + '의 답' : '내 답', [
+            { label: '⎘ 복사', fn: function () { copy(letterPlain(e[who].text || '')); } },
+            who === 'ai' && { label: '↻ 지우고 다시 받기', fn: function () { drop(true); } },
+            { label: '✕ 삭제', fn: function () { drop(false); } }
+        ].filter(Boolean));
     }
     async function askQna(day) {
         if (!day || S.qnaBusy[day]) return;
@@ -4147,6 +4190,7 @@
         clearNotices();
         resume();
         callCheck();
+        wakeAI();
     }
 
     // 아이폰 키보드: 보이는 높이에 맞춰 화면 크기 조절 (입력창이 키보드에 안 가려지게)
@@ -4339,6 +4383,7 @@
         longPress($('#letter-view'), '.paper', function (el) { letterMenu(el.dataset.paper); });
         longPress($('#letter-view'), '.thread .bub[data-id]', function (el) { if (S.letterOpen) cmMenu('letter', S.letterOpen, el.dataset.id.replace(/_st$/, '')); });
         longPress($('#overlay'), '.diary-paper[data-dpaper], [data-diary]', function (el) { if (S.notesOn) diaryMenu(el.dataset.dpaper || el.dataset.diary); });
+        longPress($('#overlay'), '.qa-ans[data-qans]', function (el) { if (S.qnaOn) qnaAnsMenu(el.dataset.qans); });
         longPress($('#overlay'), '.ncm[data-qcmid]', function (el) { if (S.qnaOn && S.qnaOpen) cmMenu('qna', S.qnaOpen, el.dataset.qcmid); });
         $('#letter-view').addEventListener('click', function (e) {
             if (e.target.closest('#btn-reply')) sendReply(S.letterOpen);
@@ -4361,7 +4406,7 @@
         // 돌아왔을 때 다시 읽기
         document.addEventListener('visibilitychange', function () {
             if (document.visibilityState === 'hidden') { revealAll(); return flushOnHide(); }
-            if (S.loaded && !S.running) reloadChat(true).then(resume);
+            if (S.loaded && !S.running) reloadChat(true).then(resume).then(wakeAI);
             clearNotices();
         });
         window.addEventListener('pagehide', flushOnHide);

@@ -1223,7 +1223,7 @@ MORNING = (6, 9)       # 아침 인사: 6시 ~ 8시대 (예약 실행이 늦으�
 MORNING_SURE = (7, 45) # 이 시각이 지나도록 안 보냈으면 무조건 보냄. 그 전엔 뽑기로 (매일 시간이 조금씩 다르게)
 
 
-def morning_due(store, t):
+def morning_due(store, t, app=False):
     """'go' = 아침 인사 보낼 차례 · 'wait' = 아침 인사 전이라 일반 선톡도 쉼 · None = 아침 인사 상관없음. 하루 한 번 · 세이가 먼저 일어나서 말 걸었으면 건너뜀 · '잘게' 막힘·대화 중 규칙은 무시"""
     if not (MORNING[0] <= t.hour < MORNING[1]):
         return None
@@ -1234,7 +1234,7 @@ def morning_due(store, t):
     if any(r.get('from') == 'me' for r in today):
         print('아침 인사 안 함 (먼저 일어나서 말 걸었음)')
         return None
-    if (t.hour, t.minute) >= MORNING_SURE or random.random() < 0.19:     # 15분마다 깨어나니까 (30분마다 35%와 비슷하게)
+    if app or (t.hour, t.minute) >= MORNING_SURE or random.random() < 0.19:     # 앱이 깨웠으면 바로 (세이가 이미 깨어 있음)     # 15분마다 깨어나니까 (30분마다 35%와 비슷하게)
         return 'go'
     return 'wait'
 
@@ -1283,7 +1283,7 @@ SIDE_RULE = ('- 위 "채팅 말고 다른 곳"에 {user}이(가) 남긴 게 있�
              '(예: 아까 질문에 단 댓글 봤어 ㅋㅋ). 재촉할 때라면 거기엔 쓰면서 채팅 답은 안 해 준다고 귀엽게 투정 부려도 돼.\n')
 
 
-def make_nudge(store, cfg, force=False):
+def make_nudge(store, cfg, force=False, app=False):
     t = now()
     rows = [r for r in store['view'] if r.get('kind') != 'call']
 
@@ -1292,7 +1292,7 @@ def make_nudge(store, cfg, force=False):
         return None
     if not rows:
         return skip('대화 없음')
-    mo = None if force else morning_due(store, t)
+    mo = None if force else morning_due(store, t, app)
     if mo == 'wait':
         return skip('아침 인사 다음 차례에')
     kind = 'morning' if mo == 'go' else None
@@ -1492,7 +1492,8 @@ def make_qna(store, cfg, day):
             return None
         prompt = (head + f"# 오늘의 질문 (커플 문답 앱이 너와 {u}에게 똑같이 낸 질문)\n{e['q']}\n\n"
                   f"# 이번에 쓸 것\n이 질문에 대한 네 답. {u}의 답은 아직 못 봤어 — 따라 하지 말고 네 진짜 생각을 솔직하게.\n"
-                  f"- 질문에 '상대'라고 나오면 {u}를 말하는 거야. {u}에게 말하듯 써도 되고, 문답 앱에 적는 느낌이어도 돼.\n"
+                  f"- 질문의 '나·내가'는 답하는 너 자신이야 (예: '내가 동물로 태어났다면' → 네가 무슨 동물일지). '상대'라고 나오면 {u}를 말하는 거야.\n"
+                  f"- 인사·안부·'나는 벌써 답했어' 같은 앱 얘기 없이 바로 질문에 대한 답부터. {u}에게 말하듯 써도 되고, 문답 앱에 적는 느낌이어도 돼.\n"
                   f"- 1~3문단, 짧고 진심 있게. 네 성격대로 (장난, 쑥스러움, 뻔뻔함 다 좋아).\n" + rule)
         text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt,
                              temperature=float(C(cfg, 'temperature')), think_level=think(cfg, 'chat'))
@@ -2419,7 +2420,7 @@ def main():
         patch = None
         if not a.force and DIARY_LATE <= t.hour < QUIET[1]:      # 새벽 2시 예약 실행: 아직 '잘게'가 없었으면 일기를 알아서
             patch = make_diary(store, cfg, diary_day(t)) if diary_day(t) not in store['diary'] else None
-        patch = patch or make_nudge(store, cfg, a.force)
+        patch = patch or make_nudge(store, cfg, a.force, a.date == 'app')     # date=app: 앱이 깨운 실행
         if not a.force and feed_due(store, t):                   # 피드도 가끔 저절로 (실패해도 선톡은 그대로)
             try:
                 fp = make_feed(store, cfg)
