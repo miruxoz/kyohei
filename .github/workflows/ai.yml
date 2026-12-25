@@ -8,8 +8,8 @@
 name: ai
 
 on:
-  # 선톡: 한국 시각 아침 6시 ~ 밤 11시대, 15분마다(8 · 23 · 38 · 53분) 깨어나서 보낼 시각이 됐는지 봄
-  # (GitHub 사정으로 늦거나 건너뛸 때가 많아서 자주 — 한 번 빠져도 15분 뒤에 다시 봄. 아침 인사도 이때 같이)
+  # 선톡 · 아침 인사 · 일기: 예약 실행이 깨어나면 약 5시간 반 동안 켜진 채로 10분마다 차례인지 봄 (아래 watch 작업)
+  # 깃허브가 예약 실행을 하루 몇 번만 해 줄 때가 많아서, 예약은 자주 걸어 두고 한 번 깨면 오래 버팀
   schedule:
     - cron: '8 21-23,0-14 * * *'
     - cron: '23 21-23,0-14 * * *'
@@ -46,7 +46,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 예약 실행: 오래 깨어 있으면서 선톡 차례를 봄 (같은 줄에 선 다음 예약 실행은 이게 끝나면 바로 이어서 시작)
+  watch:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+      GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
+      GEMINI_API_KEY_4: ${{ secrets.GEMINI_API_KEY_4 }}
+      VERTEX_API_KEY: ${{ secrets.VERTEX_API_KEY }}
+      VERTEX_API_KEY_2: ${{ secrets.VERTEX_API_KEY_2 }}
+      VERTEX_API_KEY_3: ${{ secrets.VERTEX_API_KEY_3 }}
+      VERTEX_API_KEY_4: ${{ secrets.VERTEX_API_KEY_4 }}
+      VAULT_KEY: ${{ secrets.VAULT_KEY }}
+      VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q cryptography pywebpush
+      - name: 깨어 있기
+        run: |
+          cp .github/scripts/watch.sh "$RUNNER_TEMP/watch.sh"
+          bash "$RUNNER_TEMP/watch.sh"
+
   run:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

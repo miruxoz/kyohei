@@ -1134,10 +1134,11 @@
         var today = rows.filter(function (r) { return (r.at || '').slice(0, 10) === day && (r.at || '').slice(11, 13) >= '06'; });
         var morning = h < 9 && !today.some(function (r) { return r.kind === 'morning' || r.from === 'me'; });
         var nudge = last && last.from === 'ai' && t - Date.parse(last.at) > 90 * 60000;
-        if (!morning && !nudge) return;                                              // 보낼 일이 없으면 깨우지도 않음
+        var diary = h < 12 && rows.length && !(S.chat.diary || {})[yesterdayStr()];   // 새벽에 못 쓴 어제 일기
+        if (!morning && !nudge && !diary) return;                                    // 보낼 일이 없으면 깨우지도 않음
         try {
-            var runs = (await Core.api('/actions/workflows/ai.yml/runs?event=schedule&per_page=1')).workflow_runs || [];
-            if (runs[0] && t - Date.parse(runs[0].created_at) < WAKE_GAP) return;    // 예약 실행이 잘 돌고 있으면 그냥 둠
+            var runs = (await Core.api('/actions/workflows/ai.yml/runs?event=schedule&per_page=3')).workflow_runs || [];
+            if (runs.some(function (r) { return r.status === 'in_progress' || t - Date.parse(r.created_at) < WAKE_GAP; })) return;   // 예약 실행이 깨어 있으면 그냥 둠
         } catch (e) { return; }
         localStorage.setItem('wake_at', String(t)); S.waking = true;
         var old = S.chat.updated_at;

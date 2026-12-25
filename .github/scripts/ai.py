@@ -1234,7 +1234,7 @@ def morning_due(store, t, app=False):
     if any(r.get('from') == 'me' for r in today):
         print('아침 인사 안 함 (먼저 일어나서 말 걸었음)')
         return None
-    if app or (t.hour, t.minute) >= MORNING_SURE or random.random() < 0.19:     # 앱이 깨웠으면 바로 (세이가 이미 깨어 있음)     # 15분마다 깨어나니까 (30분마다 35%와 비슷하게)
+    if app or (t.hour, t.minute) >= MORNING_SURE or random.random() < 0.13:     # 앱이 깨웠으면 바로 (세이가 이미 깨어 있음)     # 15분마다 깨어나니까 (30분마다 35%와 비슷하게)
         return 'go'
     return 'wait'
 
@@ -1524,6 +1524,7 @@ def make_qna(store, cfg, day):
 #   '잘게' 하면 그 답장 뒤에 바로 · 새벽 2시까지 안 자면 2시 예약 실행 때 알아서. 하루 한 번
 DIARY_CUT = 6          # 새벽 6시 전은 전날로 침 (새벽 1시에 쓰는 일기 = 어제 일기 · 새벽 예약 실행이 늦어져도 오늘 일기로 안 씀)
 DIARY_LATE = 2         # 새벽 2시 넘으면 '잘게' 없어도 씀
+DIARY_CATCHUP = 12     # 새벽에 못 썼으면 아침 6시 ~ 낮 12시 전에 늦게라도 어제 일기
 
 
 def diary_day(t=None):
@@ -2420,7 +2421,17 @@ def main():
         patch = None
         if not a.force and DIARY_LATE <= t.hour < QUIET[1]:      # 새벽 2시 예약 실행: 아직 '잘게'가 없었으면 일기를 알아서
             patch = make_diary(store, cfg, diary_day(t)) if diary_day(t) not in store['diary'] else None
-        patch = patch or make_nudge(store, cfg, a.force, a.date == 'app')     # date=app: 앱이 깨운 실행
+        elif not a.force and QUIET[1] <= t.hour < DIARY_CATCHUP:  # 새벽에 못 썼으면 아침에 늦게라도 어제 일기 (그다음 선톡도 같이 봄)
+            y = (t - timedelta(days=1)).strftime('%Y-%m-%d')
+            if y not in store['diary'] and any(diary_day(datetime.fromisoformat(r['at'])) <= y for r in store['view']):
+                print('어제 일기 늦게 씀')
+                try:
+                    patch = make_diary(store, cfg, y)
+                except SystemExit as e:
+                    print(f'일기는 다음에 ({e})')          # 일기가 막혀도 아침 인사·선톡은 그대로 봄
+        nd = make_nudge(store, cfg, a.force, a.date == 'app')     # date=app: 앱이 깨운 실행
+        if nd:
+            patch = dict(patch or {}, **nd)
         if not a.force and feed_due(store, t):                   # 피드도 가끔 저절로 (실패해도 선톡은 그대로)
             try:
                 fp = make_feed(store, cfg)
